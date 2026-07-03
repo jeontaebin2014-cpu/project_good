@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>네온 탄막 게임 - 메인 상점</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #0f172a; color: #f8fafc; text-align: center; padding: 50px; margin: 0; }
+        #menuContainer { width: 420px; margin: 0 auto; padding: 25px; background-color: #1e293b; border: 2px solid #38bdf8; border-radius: 12px; box-shadow: 0 0 20px rgba(56, 189, 248, 0.3); }
+        .btn { background-color: #0284c7; color: white; border: none; padding: 12px 24px; font-size: 16px; font-weight: bold; cursor: pointer; border-radius: 6px; margin: 10px; transition: 0.2s; width: 85%; }
+        .btn:hover { background-color: #0369a1; box-shadow: 0 0 10px rgba(56, 189, 248, 0.5); }
+        .shop-container { margin-top: 25px; border-top: 2px solid #eab308; padding-top: 15px; background-color: #0f172a; border-radius: 8px; padding: 15px; }
+        .chapter-box { margin-top: 15px; padding: 10px; border-radius: 6px; background-color: #1e293b; }
+        .shop-item { display: flex; justify-content: space-between; align-items: center; background-color: #0f172a; padding: 10px; margin: 8px 0; border-radius: 6px; font-size: 14px; border: 1px solid #334155; }
+        .shop-btn { padding: 6px 12px; font-size: 12px; font-weight: bold; border-radius: 4px; border: none; cursor: pointer; color: white; min-width: 80px; }
+        
+        /* 업적 보상 버튼 스타일 */
+        .reward-btn { background-color: #eab308; color: #0f172a; padding: 6px 12px; font-size: 12px; font-weight: bold; border-radius: 4px; border: none; cursor: pointer; min-width: 80px; }
+        .reward-btn:hover { background-color: #ca8a04; }
+        .reward-btn:disabled { background-color: #475569; color: #94a3b8; cursor: not-allowed; }
+
+        .credit-box { width: 420px; margin: 20px auto 0 auto; padding: 15px; background-color: #0f172a; border: 1px dashed #64748b; border-radius: 8px; text-align: left; font-size: 11px; color: #94a3b8; line-height: 1.6; }
+    </style>
+</head>
+<body>
+
+    <div id="menuContainer">
+        <h2 style="color: #38bdf8; margin-bottom: 5px;">🌌 네온 턴제 탄막 게임</h2>
+        <p style="color: #94a3b8; font-size: 12px; margin-top: 0;">각 챕터에 입장하면 해당 챕터 전용 무기만 쓸 수 있습니다!</p>
+        
+        <div style="background-color: #020617; padding: 12px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #eab308;">
+            <span style="color: #eab308; font-weight: bold;">🪙 보유 코인:</span> 
+            <span id="coinDisplay" style="font-weight: bold; font-size: 18px;">0</span> 코인
+        </div>
+
+        <h3>[ ⚔️ 게임 플레이 ]</h3>
+        <button class="btn" onclick="goToChapter(1)" style="background-color: #3b82f6;">🪐 챕터 1 입장 (네온 우주)</button>
+        <button class="btn" onclick="goToChapter(2)" style="background-color: #22c55e;">🌿 챕터 2 입장 (자연의 역습)</button>
+        <button class="btn" onclick="goToChapter(3)" style="background-color: #a855f7;">🏰 챕터 3 입장 (망각의 성)</button>
+
+        <div class="shop-container">
+            <h3 style="color: #eab308; margin: 5px 0 15px 0;">🛒 무기 상점</h3>
+            
+            <div class="chapter-box" style="border-left: 4px solid #38bdf8;">
+                <h4 style="color: #38bdf8; text-align: left; margin: 0 0 5px 0;">[ 🪐 챕터 1 전용 무기 ]</h4>
+                <div class="shop-item">
+                    <span>기본 레이저 (무료)</span>
+                    <button class="shop-btn" id="btn_basic" onclick="equipWeapon('basic')">장착</button>
+                </div>
+                <div class="shop-item">
+                    <span>트리플 샷 (300코인)</span>
+                    <button class="shop-btn" id="btn_triple" onclick="buyOrEquip('triple', 300)">구매</button>
+                </div>
+                <div class="shop-item">
+                    <span>🎲 야바위 슬래쉬 (500코인)</span>
+                    <button class="shop-btn" id="btn_yabawi" onclick="buyOrEquip('yabawi', 500)">구매</button>
+                </div>
+                <div class="shop-item" style="border: 1px dashed #00ff66;">
+                    <span style="color: #00ff66; font-weight: bold;">🔮 리버스의 검기 (업적 보상)</span>
+                    <button class="shop-btn" id="btn_reverse_sword" onclick="equipWeapon('reverse_sword')" disabled>🔒 잠김</button>
+                </div>
+            </div>
+
+            <div class="chapter-box" style="border-left: 4px solid #22c55e; margin-top: 20px;">
+                <h4 style="color: #22c55e; text-align: left; margin: 0 0 5px 0;">[ 🌿 챕터 2 전용 무기 ]</h4>
+                <div class="shop-item">
+                    <span>🍃 나뭇잎 커터 (무료)</span>
+                    <button class="shop-btn" id="btn_leaf" onclick="equipWeapon('leaf')">장착</button>
+                </div>
+                <div class="shop-item">
+                    <span>🌵 가시 폭탄 (400코인)</span>
+                    <button class="shop-btn" id="btn_thorn" onclick="buyOrEquip('thorn', 400)">구매</button>
+                </div>
+            </div>
+
+            <div class="chapter-box" style="border-left: 4px solid #a855f7; margin-top: 20px;">
+                <h4 style="color: #a855f7; text-align: left; margin: 0 0 5px 0;">[ 🏰 챕터 3 전용 무기 ]</h4>
+                <div class="shop-item">
+                    <span>⏳ 기억의 조각 (무료)</span>
+                    <button class="shop-btn" id="btn_shard" onclick="equipWeapon('shard')">장착</button>
+                </div>
+                <div class="shop-item">
+                    <span>🌀 왜곡된 환영 (700코인)</span>
+                    <button class="shop-btn" id="btn_illusion" onclick="buyOrEquip('illusion', 700)">구매</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="shop-container" style="border-top: 2px solid #a855f7; margin-top: 20px;">
+            <h3 style="color: #a855f7; margin: 5px 0 15px 0;">🏆 명예로운 업적</h3>
+            
+            <div class="shop-item" id="ach_box1">
+                <div style="text-align: left;">
+                    <b style="color: #f8fafc;">🌱 1. 첫걸음</b><br>
+                    <span style="font-size: 11px; color: #94a3b8;">내용: 베이직을 처치하세요 (1회)</span><br>
+                    <span style="font-size: 11px; color: #38bdf8; font-weight: bold;">🎁 보상: 🪙 100코인</span>
+                </div>
+                <button id="ach_btn1" class="reward-btn" onclick="claimReward('basic', 100)">보상 받기</button>
+            </div>
+
+            <div class="shop-item" id="ach_box2" style="background-color: #1e1b4b; border: 1px solid #a855f7;">
+                <div style="text-align: left;">
+                    <b style="color: #c084fc;">⚔️ 2. 지구방위</b><br>
+                    <span style="font-size: 11px; color: #cbd5e1;">내용: 리버스를 막으세요 (1회)</span><br>
+                    <span style="font-size: 11px; color: #facc15; font-weight: bold;">🎁 보상: ⚔️ 무기 [리버스의 검기]</span>
+                </div>
+                <button id="ach_btn2" class="reward-btn" onclick="claimReward('reverse', 0)">보상 받기</button>
+            </div>
+
+            <div class="shop-item" id="ach_box3">
+                <div style="text-align: left;">
+                    <b style="color: #f8fafc;">👁️ 3. 새로운 차원의 시작</b><br>
+                    <span style="font-size: 11px; color: #94a3b8;">내용: 나뭇잎의 숲을 클리어하세요 (1회)</span><br>
+                    <span style="font-size: 11px; color: #38bdf8; font-weight: bold;">🎁 보상: 🪙 150코인</span>
+                </div>
+                <button id="ach_btn3" class="reward-btn" onclick="claimReward('leaf', 150)">보상 받기</button>
+            </div>
+
+            <div class="shop-item" id="ach_box4" style="background-color: #022c22; border: 1px solid #10b981;">
+                <div style="text-align: left;">
+                    <b style="color: #34d399;">🌌 4. 4원소의 각성</b><br>
+                    <span style="font-size: 11px; color: #cbd5e1;">내용: 2-5 보스 러시를 클리어하세요 (1회)</span><br>
+                    <span style="font-size: 11px; color: #38bdf8; font-weight: bold;">🎁 보상: 👑 HP 200, 쉴드 5초, [4원소 집합] 해제</span>
+                </div>
+                <button id="ach_btn4" class="reward-btn" onclick="claimReward('bossrush', 0)">보상 받기</button>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="credit-box">
+        <b style="color: #38bdf8; font-size: 12px;">🎵 Music Credits</b><br>
+        • 메인 화면 BGM: 이지빈 - [BLACK BOX-Cyborg(메인화면 브금),BLACK BOX-Android(챕터1 리버스2페이즈 브금)] (출처: 공유마당, CC BY)<br>
+        • 게임 내 효과음: Web Audio API 자작 주파수음
+    </div>
+
+    <script>
+        const mainBgm = new Audio('main_bgm.mp3');
+        mainBgm.loop = true;   
+        mainBgm.volume = 0.2;  
+
+        window.addEventListener('click', () => {
+            if (mainBgm.paused) {
+                mainBgm.play().catch(e => console.log("BGM 재생 대기 중"));
+            }
+        }, { once: true });
+
+        let coins = parseInt(localStorage.getItem("bulletGame_coins")) || 0;
+        
+        // 🌟 기본 보유 목록에 챕터 3 기본 무기인 "shard" 추가
+        let purchasedWeapons = JSON.parse(localStorage.getItem("bulletGame_weapons")) || ["basic", "leaf", "shard"];
+        let equippedWeapon = localStorage.getItem("bulletGame_equipped") || "basic";
+
+        function updateUI() {
+            document.getElementById("coinDisplay").innerText = coins;
+            updateButton("basic", "btn_basic", 0);
+            updateButton("triple", "btn_triple", 300);
+            updateButton("yabawi", "btn_yabawi", 500);
+            updateButton("leaf", "btn_leaf", 0);
+            updateButton("thorn", "btn_thorn", 400);
+            
+            // 🌟 챕터 3 무기 버튼 업데이트 추가
+            updateButton("shard", "btn_shard", 0);
+            updateButton("illusion", "btn_illusion", 700);
+            
+            // 리버스의 검기 버튼 상태 업데이트
+            updateReverseSwordButton();
+
+            // 업적 상태 업데이트
+            updateAchievementUI("basic", "ach_btn1", "✨ 수령완료");
+            updateAchievementUI("reverse", "ach_btn2", "⚔️ 획득완료");
+            updateAchievementUI("leaf", "ach_btn3", "✨ 수령완료");
+            updateAchievementUI("bossrush", "ach_btn4", "👑 각성완료");
+        }
+
+        function updateAchievementUI(achId, btnElementId, completeText) {
+            const btn = document.getElementById(btnElementId);
+            if (!btn) return;
+
+            let isCleared = localStorage.getItem(`ach_clear_${achId}`) === "true";
+            let isRewarded = localStorage.getItem(`ach_reward_${achId}`) === "true";
+
+            if (!isCleared) {
+                btn.innerText = "🔒 진행 중";
+                btn.disabled = true;
+                btn.style.backgroundColor = "#475569";
+                btn.style.color = "#94a3b8";
+                btn.style.border = "none";
+            } else if (isCleared && !isRewarded) {
+                btn.innerText = "🎁 보상 받기";
+                btn.disabled = false;
+                btn.style.backgroundColor = "#eab308";
+                btn.style.color = "#0f172a";
+                btn.style.border = "none";
+            } else {
+                btn.innerText = completeText;
+                btn.disabled = true;
+                btn.style.backgroundColor = "#1e293b";
+                btn.style.color = "#22c55e";
+                btn.style.border = "1px solid #22c55e";
+            }
+        }
+
+        function claimReward(achId, rewardAmount) {
+            if (rewardAmount > 0) {
+                coins += rewardAmount;
+                localStorage.setItem("bulletGame_coins", coins);
+                alert(`🎉 업적 완료 보상으로 🪙 ${rewardAmount} 코인을 받았습니다!`);
+            } 
+            else if (achId === "reverse") {
+                if (!purchasedWeapons.includes("reverse_sword")) {
+                    purchasedWeapons.push("reverse_sword");
+                }
+                localStorage.setItem("bulletGame_weapons", JSON.stringify(purchasedWeapons));
+                alert("⚔️ 무기 [리버스의 검기]를 획득했습니다! 무기 상점에서 장착해보세요!");
+            }
+            else if (achId === "bossrush") {
+                localStorage.setItem("bulletGame_ch2_awakened", "true");
+                alert("🌌 4원소의 힘이 각성했습니다!");
+            }
+
+            localStorage.setItem(`ach_reward_${achId}`, "true");
+            updateUI();
+        }
+
+        function updateButton(type, btnId, price) {
+            const btn = document.getElementById(btnId);
+            if (!btn) return;
+
+            if (equippedWeapon === type) {
+                btn.innerText = "장착됨"; btn.style.backgroundColor = "#22c55e"; 
+            } else if (purchasedWeapons.includes(type)) {
+                btn.innerText = "장착하기"; btn.style.backgroundColor = "#3b82f6"; 
+            } else {
+                btn.innerText = `${price} 코인`; btn.style.backgroundColor = "#eab308"; 
+            }
+        }
+
+        function updateReverseSwordButton() {
+            const btn = document.getElementById("btn_reverse_sword");
+            if (!btn) return;
+
+            if (purchasedWeapons.includes("reverse_sword")) {
+                btn.disabled = false;
+                if (equippedWeapon === "reverse_sword") {
+                    btn.innerText = "장착됨"; btn.style.backgroundColor = "#22c55e";
+                } else {
+                    btn.innerText = "장착하기"; btn.style.backgroundColor = "#3b82f6";
+                }
+            } else {
+                btn.innerText = "🔒 잠김"; btn.style.backgroundColor = "#475569"; btn.disabled = true;
+            }
+        }
+
+        function buyOrEquip(type, price) {
+            if (purchasedWeapons.includes(type)) {
+                equippedWeapon = type;
+            } else {
+                if (coins >= price) {
+                    coins -= price; purchasedWeapons.push(type); equippedWeapon = type;
+                    localStorage.setItem("bulletGame_coins", coins);
+                    localStorage.setItem("bulletGame_weapons", JSON.stringify(purchasedWeapons));
+                    alert("🎉 무기를 구매하고 장착했습니다!");
+                } else {
+                    alert("🪙 코인이 부족합니다!");
+                }
+            }
+            localStorage.setItem("bulletGame_equipped", equippedWeapon);
+            updateUI();
+        }
+
+        function equipWeapon(type) {
+            if (purchasedWeapons.includes(type)) {
+                equippedWeapon = type;
+                localStorage.setItem("bulletGame_equipped", equippedWeapon);
+                updateUI();
+            }
+        }
+
+        function goToChapter(num) {
+            mainBgm.pause();
+            if (num === 1) location.href = "chapter1.html";
+            else if (num === 2) location.href = "chapter2.html";
+            else if (num === 3) location.href = "chapter3.html"; // 🌟 챕터 3 파일 연결 추가
+        }
+
+        updateUI();
+    </script>
+</body>
+</html>

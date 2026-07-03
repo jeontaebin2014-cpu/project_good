@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>간단한 탄막 게임 - 챕터 2 통합 (보스 위치 탈출 버그 수정본)</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #064e3b; color: #f0fdf4; margin: 0; padding: 20px; transition: background-color 0.5s; }
+        #gameContainer { width: 440px; margin: 20px auto; }
+        canvas { background-color: #022c22; display: block; margin: 0 auto; border: 3px solid #10b981; border-radius: 8px; box-shadow: 0 0 25px rgba(16, 185, 129, 0.3); transition: border-color 0.5s; }
+        .stage-btn-container { text-align: center; margin-bottom: 15px; }
+        .btn { background-color: #059669; color: white; border: none; padding: 8px 16px; font-size: 14px; font-weight: bold; cursor: pointer; border-radius: 6px; margin: 5px; transition: 0.2s; }
+        .btn:hover { background-color: #047857; }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <div class="stage-btn-container">
+            <button class="btn" onclick="playClickSound(); startGame(1)">2-1 외눈박이</button>
+            <button class="btn" onclick="playClickSound(); startGame(2)" style="background-color: #0284c7;">2-2 레비아탄</button>
+            <button class="btn" onclick="playClickSound(); startGame(3)" style="background-color: #ef4444;">2-3 이그니스</button>
+            <button class="btn" onclick="playClickSound(); startGame(4)" style="background-color: #eab308; color: #1e1b4b;">2-4 로스커</button>
+            <button class="btn" onclick="playClickSound(); startGame(5)" style="background-color: #a855f7;">2-5 보스 러시</button>
+            <button class="btn" onclick="playClickSound(); startGame(6)" style="background-color: #020617; border: 1px solid #eab308; color: #eab308;">2-6 엘리먼트</button>
+            <button class="btn" onclick="exitToShop()" style="background-color: #374151;">🏠 상점으로</button>
+        </div>
+
+        <h2 id="gameTitle" style="text-align: center; color: #10b981;">스테이지를 선택하세요!</h2>
+        
+        <h3 id="turnIndicator" style="text-align: center; color: #064e3b; background-color: #34d399; padding: 6px; margin: 10px auto; border-radius: 6px; font-weight: bold; display: none;">
+            현재 턴: 🛡️ 버티기
+        </h3>
+
+        <h3 id="hpBoardContainer" style="text-align: center; display: none;">
+            내 HP: <span id="hpBoard" style="color: #f87171;">100 / 100</span> | 
+            적 HP: <span id="enemyHpBoard" style="color: #a7f3d0;">500 / 500</span> |
+            <span id="shieldStatus" style="color: #38bdf8; font-weight: bold;">🛡️ 쉴드 가능</span>
+        </h3>
+        
+        <canvas id="gameCanvas" width="400" height="400"></canvas>
+    </div>
+
+    <script>
+        const gameTitle = document.getElementById("gameTitle");
+        const turnIndicator = document.getElementById("turnIndicator");
+        const hpBoardContainer = document.getElementById("hpBoardContainer");
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const hpBoard = document.getElementById("hpBoard");
+        const enemyHpBoard = document.getElementById("enemyHpBoard");
+        const shieldStatus = document.getElementById("shieldStatus");
+
+        let coins = parseInt(localStorage.getItem("bulletGame_coins")) || 0;
+        let equippedWeapon = localStorage.getItem("bulletGame_equipped") || "leaf";
+
+        if (equippedWeapon === "basic" || equippedWeapon === "triple" || equippedWeapon === "yabawi") {
+            equippedWeapon = "leaf";
+            localStorage.setItem("bulletGame_equipped", "leaf");
+        }
+
+        let isAwakened = localStorage.getItem("bulletGame_ch2_awakened") === "true";
+        let hp = 100; 
+        let maxHp = isAwakened ? 200 : 100;
+
+        let currentStage = 0; let isGameRunning = false; let isGameOver = false;
+        let playerX = 180; let playerY = 300; const playerSize = 20; const playerSpeed = 5;
+        let isHitBlinking = false;
+
+        let lastHitTime = 0; let lastHealTime = 0; 
+        const healDelay = 3000; const healInterval = 1000; const healAmount = 5; 
+
+        let isShieldActive = false; let isShieldReady = true;
+
+        let enemy = { x: 110, y: 20, width: 180, height: 150, hp: 500, maxHp: 500, vx: 2, vy: 1.5, dashVx: 0, dashVy: 0 };
+        let currentTurn = "defense"; let turnTimer = 15; let attackEffectTimer = 0;
+
+        let patternTimer = 0; let beamTriggered = false;
+        let turnTimerId = null;
+        let isAnimationLoopRunning = false;
+        let bossRushPhase = 1; 
+
+        // 챕터 2 변수들
+        let seeds = []; let seedFragments = [];
+        let eyeLaser = { state: "none", timer: 0, targetX: 0, targetY: 0 };
+        let handSwipe = { state: "none", timer: 0, side: "left" }; 
+        let fishes = [];
+        let waterBeam = { state: "none", timer: 0, targetX: 0, targetY: 0 };
+
+        // [이그니스 변수]
+        let fireballs = [];
+        let fireSlash = { state: "none", timer: 0, count: 0 };
+        let fireRain = [];
+        let fireCannon = { state: "none", timer: 0 };
+        let dotDamageTimer = 0; 
+        let lastDotTickTime = 0; 
+        let shieldActionText = ""; 
+        let shieldActionTimer = 0;
+
+        // [로스커 변수]
+        let rainDrops = [];
+        let thunderStrikes = [];
+        let homingLasers = [];
+        let lastStrikeTime = 0;
+        let screenFlashTimer = 0;
+        let thunderPunch = { state: "none", timer: 0 };
+
+        // [2-6 엘리먼트 변수]
+        let elementPhase = 1; 
+        let elementArrows = [];
+        let meteor = { active: false, x: 0, y: -100, r: 130, speed: 1.2 }; 
+        let meteorTriggered = false;
+        let blasters = []; // 샌즈 급류용 블래스터 배열 추가
+
+        function applyBossSettings() {
+            let activeStage = currentStage === 5 ? bossRushPhase : currentStage;
+
+            enemy.width = 180;
+            enemy.height = 150;
+            enemy.x = 110;
+            enemy.y = 20;
+            enemy.dashVx = 0;
+            enemy.dashVy = 0;
+
+            if (activeStage === 1) {
+                document.body.style.backgroundColor = "#064e3b";
+                canvas.style.borderColor = "#10b981";
+                gameTitle.style.color = "#10b981";
+                gameTitle.innerText = currentStage === 5 ? `[CH 2-5] 보스러시 (1/4) 외눈박이` : `[CH 2-1] 외눈박이 괴수`;
+                turnTimer = 15;
+                if (currentStage !== 5) { enemy.hp = 500; enemy.maxHp = 500; }
+            } 
+            else if (activeStage === 2) {
+                document.body.style.backgroundColor = "#0c4a6e";
+                canvas.style.borderColor = "#38bdf8";
+                gameTitle.style.color = "#38bdf8";
+                gameTitle.innerText = currentStage === 5 ? `[CH 2-5] 보스러시 (2/4) 레비아탄` : `[CH 2-2] 심해의 자객 레비아탄`;
+                turnTimer = 18;
+                if (currentStage !== 5) { enemy.hp = 650; enemy.maxHp = 650; }
+            }
+            else if (activeStage === 3) {
+                document.body.style.backgroundColor = "#450a0a";
+                canvas.style.borderColor = "#ef4444";
+                gameTitle.style.color = "#ef4444";
+                gameTitle.innerText = currentStage === 5 ? `[CH 2-5] 보스러시 (3/4) 이그니스` : `[CH 2-3] 화염의 기사 이그니스`;
+                turnTimer = 20; 
+                if (currentStage !== 5) { enemy.hp = 700; enemy.maxHp = 700; }
+            }
+            else if (activeStage === 4) {
+                document.body.style.backgroundColor = "#1e1b4b";
+                canvas.style.borderColor = "#facc15";
+                gameTitle.style.color = "#facc15";
+                gameTitle.innerText = currentStage === 5 ? `[CH 2-5] 보스러시 (4/4) 로스커` : `[CH 2-4] 뇌전 마법사 로스커`;
+                turnTimer = 22;
+                if (currentStage !== 5) { enemy.hp = 750; enemy.maxHp = 750; }
+            }
+            else if (activeStage === 6) { 
+                document.body.style.backgroundColor = "#020617";
+                canvas.style.borderColor = "#eab308";
+                gameTitle.style.color = "#eab308";
+                if (elementPhase === 1) {
+                    gameTitle.innerText = `[CH 2-6 FINAL] 엘리먼트 (1페이즈)`;
+                    enemy.hp = 1000; enemy.maxHp = 1000;
+                } else {
+                    gameTitle.innerText = `[CH 2-6 FINAL] 엘리먼트 (2페이즈)`;
+                    enemy.hp = 1200; enemy.maxHp = 1200;
+                }
+                turnTimer = 25;
+                enemy.width = 40;   
+                enemy.height = 40;
+                enemy.x = 180; 
+                enemy.y = 50;
+            }
+
+            if (currentStage === 5) {
+                if (activeStage === 4) {
+                    enemy.hp = 150; enemy.maxHp = 150;
+                } else {
+                    enemy.hp = 250; enemy.maxHp = 250;
+                }
+                turnTimer = activeStage === 1 ? 15 : (activeStage === 2 ? 18 : (activeStage === 3 ? 20 : 22));
+            }
+            enemyHpBoard.innerText = `${enemy.hp} / ${enemy.maxHp}`;
+        }
+
+        function startGame(stNum) {
+            if (turnTimerId) {
+                clearTimeout(turnTimerId);
+                turnTimerId = null;
+            }
+
+            seeds = []; seedFragments = [];
+            fishes = [];
+            fireballs = []; fireRain = [];
+            rainDrops = []; thunderStrikes = []; homingLasers = [];
+            elementArrows = []; blasters = [];
+            meteor = { active: false, x: 0, y: -100, r: 130, speed: 1.2 };
+            meteorTriggered = false;
+            
+            eyeLaser = { state: "none", timer: 0, targetX: 0, targetY: 0 };
+            handSwipe = { state: "none", timer: 0, side: "left" };
+            waterBeam = { state: "none", timer: 0, targetX: 0, targetY: 0 };
+            fireSlash = { state: "none", timer: 0, count: 0 };
+            fireCannon = { state: "none", timer: 0 };
+            thunderPunch = { state: "none", timer: 0 };
+
+            isAwakened = localStorage.getItem("bulletGame_ch2_awakened") === "true";
+            maxHp = isAwakened ? 200 : 100;
+
+            currentStage = stNum; isGameOver = false; hp = maxHp; playerX = 180; playerY = 300;
+            patternTimer = 0; beamTriggered = false;
+            isShieldActive = false; isShieldReady = true;
+            lastHitTime = Date.now();
+            dotDamageTimer = 0; shieldActionText = ""; shieldActionTimer = 0;
+            shieldStatus.innerText = "🛡️ 쉴드 가능"; shieldStatus.style.color = "#38bdf8";
+            turnIndicator.style.display = "block"; hpBoardContainer.style.display = "block";
+            currentTurn = "defense";
+            bossRushPhase = 1;
+            elementPhase = 1; 
+
+            applyBossSettings();
+            hpBoard.innerText = `${hp} / ${maxHp}`;
+            
+            isGameRunning = true; 
+            startTurnTimer(); 
+            
+            if (!isAnimationLoopRunning) {
+                isAnimationLoopRunning = true;
+                updateGame();
+            }
+        }
+
+        function exitToShop() { location.href = 'index.html'; }
+
+        function startTurnTimer() {
+            if (isGameOver || !isGameRunning) return;
+
+            let activeStage = currentStage === 5 ? bossRushPhase : currentStage;
+
+            if (currentTurn === "defense") {
+                turnTimer--;
+                
+                if (activeStage === 1) {
+                    turnIndicator.innerText = `현재 턴: 🛡️ 버티기 (남은 시간: ${turnTimer}초)`;
+                    turnIndicator.style.backgroundColor = "#34d399";
+                    if (enemy.hp <= 100 && !beamTriggered && enemy.hp > 0) {
+                        beamTriggered = true; eyeLaser.state = "warning"; eyeLaser.timer = 0;
+                        eyeLaser.targetX = playerX + 10; eyeLaser.targetY = playerY + 10;
+                        playClickSound();
+                    }
+                } else if (activeStage === 2) {
+                    turnIndicator.innerText = `현재 턴: 🛡️ 버티기 (남은 시간: ${turnTimer}초)`;
+                    turnIndicator.style.backgroundColor = "#7dd3fc";
+                } else if (activeStage === 3) {
+                    turnIndicator.innerText = `현재 턴: 🔥 생존하라! (남은 시간: ${turnTimer}초)`;
+                    turnIndicator.style.backgroundColor = "#f97316";
+                } else if (activeStage === 4) {
+                    turnIndicator.innerText = `현재 턴: ⚡ 마법 차단 대기 (남은 시간: ${turnTimer}초)`;
+                    turnIndicator.style.backgroundColor = "#a855f7";
+                } else if (activeStage === 6) {
+                    turnIndicator.innerText = `현재 턴: 🌀 자연의 대재앙 (남은 시간: ${turnTimer}초)`;
+                    turnIndicator.style.backgroundColor = "#eab308";
+                }
+
+                if (turnTimer <= 0) {
+                    currentTurn = "attack";
+                    turnIndicator.innerText = `현재 턴: ⚔️ 내 공격 차례!!`;
+                    turnIndicator.style.backgroundColor = "#ef4444";
+                    
+                    let damage = 100;
+                    if (equippedWeapon === "thorn") damage = 150;
+                    if (isAwakened) damage = 350;
+
+                    if (activeStage === 3) {
+                        let rand = Math.random();
+                        if (rand < 0.25) { 
+                            let parryRand = Math.random();
+                            if (parryRand < 0.25) { 
+                                shieldActionText = "패링!";
+                                shieldActionTimer = 40;
+                                let reflectDmg = Math.round(damage / 3);
+                                hp -= reflectDmg; 
+                                damage = 0; 
+                                playHitSound();
+                                alert(`🔥 이그니스의 패링! 공격이 반사되어 ${reflectDmg}의 피해를 입었습니다!`);
+                            } else { 
+                                shieldActionText = "막음";
+                                shieldActionTimer = 40;
+                                damage = 0;
+                                playSplitSound();
+                            }
+                        } else { playLaserSound(); }
+                    } else { playLaserSound(); }
+
+                    if (isAwakened) { screenFlashTimer = 15; }
+
+                    enemy.hp -= damage; if (enemy.hp < 0) enemy.hp = 0;
+                    enemyHpBoard.innerText = `${enemy.hp} / ${enemy.maxHp}`;
+                    hpBoard.innerText = Math.round(hp) + " / " + maxHp;
+                    
+                    attackEffectTimer = 30;
+
+                    if (enemy.hp <= 0) {
+                        if (currentStage === 5 && bossRushPhase < 4) {
+                            if (turnTimerId) clearTimeout(turnTimerId);
+                            setTimeout(() => {
+                                bossRushPhase++;
+                                patternTimer = 0;
+                                beamTriggered = false;
+                                currentTurn = "defense";
+                                applyBossSettings();
+                                alert(`⚔️ 다음 보스가 나타났습니다!`);
+                                startTurnTimer(); 
+                            }, 500);
+                            return;
+                        } 
+                        else if (currentStage === 6 && elementPhase === 1) {
+                            if (turnTimerId) clearTimeout(turnTimerId);
+                            setTimeout(() => {
+                                elementPhase = 2;
+                                patternTimer = 0;
+                                currentTurn = "defense";
+                                applyBossSettings();
+                                screenFlashTimer = 30;
+                                alert("⚡ '엘리먼트'가 진정한 자연의 파괴력을 해방합니다! (2페이즈 시작)");
+                                startTurnTimer();
+                            }, 500);
+                            return;
+                        }
+                        else {
+                            isGameOver = true;
+                            setTimeout(() => { 
+                                if (currentStage === 1) { localStorage.setItem("ach_clear_reverse", "true"); localStorage.setItem("ach_clear_basic", "true"); } 
+                                else if (currentStage === 2) { localStorage.setItem("ach_clear_leviathan", "true"); } 
+                                else if (currentStage === 3) { localStorage.setItem("ach_clear_ignis", "true"); } 
+                                else if (currentStage === 4) { localStorage.setItem("ach_clear_losker", "true"); } 
+                                else if (currentStage === 5) { localStorage.setItem("ach_clear_bossrush", "true"); }
+                                else if (currentStage === 6) { localStorage.setItem("ach_clear_element", "true"); } 
+
+                                let reward = currentStage === 1 ? 300 : (currentStage === 2 ? 400 : (currentStage === 3 ? 500 : (currentStage === 4 ? 600 : (currentStage === 5 ? 1000 : 2000))));
+                                coins += reward; 
+                                localStorage.setItem("bulletGame_coins", coins);
+                                alert(`🎉 스테이지 클리어! 최종 보스를 꺾었습니다! 보상 🪙 ${reward} 코인 획득!`);
+                                location.href = "index.html";
+                            }, 500);
+                            return;
+                        }
+                    }
+
+                    setTimeout(() => { 
+                        currentTurn = "defense"; 
+                        let activeStage = currentStage === 5 ? bossRushPhase : currentStage;
+                        turnTimer = activeStage === 1 ? 15 : (activeStage === 2 ? 18 : (activeStage === 3 ? 20 : (activeStage === 4 ? 22 : 25))); 
+                    }, 500);
+                }
+            }
+            turnTimerId = setTimeout(startTurnTimer, 1000);
+        }
+
+        function triggerPattern1_Ignis() { if (currentTurn !== "defense" || isGameOver) return; let bx = enemy.x + 90; let by = enemy.y + 50; let angle = Math.atan2((playerY+10) - by, (playerX+10) - bx); fireballs.push({ x: bx, y: by, vx: Math.cos(angle)*4, vy: Math.sin(angle)*4, r: 12 }); playCrescentSound(); }
+        function triggerPattern2_Ignis() { if (currentTurn !== "defense" || isGameOver) return; fireSlash.state = "warning"; fireSlash.timer = 0; fireSlash.count = 0; playClickSound(); }
+        function triggerPattern3_Ignis() { if (currentTurn !== "defense" || isGameOver) return; playSplitSound(); for (let i = 0; i < 15; i++) { fireRain.push({ x: 15 + (i * 26) + Math.random()*10, y: -20, speed: 2.5 + Math.random()*2, r: 8 }); } }
+        function triggerPattern4_Ignis() { if (currentTurn !== "defense" || isGameOver) return; fireCannon.state = "warning"; fireCannon.timer = 0; playClickSound(); }
+        function triggerPattern1_Ch2_1() { if (currentTurn !== "defense" || isGameOver) return; let leftHandX = enemy.x + 20; let rightHandX = enemy.x + 160; let handY = enemy.y + 130; seeds.push({ x: leftHandX, y: handY, vx: -1.2, vy: 3 }, { x: leftHandX, y: handY, vx: -0.4, vy: 3.4 }); seeds.push({ x: rightHandX, y: handY, vx: 0.4, vy: 3.4 }, { x: rightHandX, y: handY, vx: 1.2, vy: 3 }); playCrescentSound(); }
+        function triggerPattern2_Ch2_1(side) { if (currentTurn !== "defense" || isGameOver) return; handSwipe.state = "warning"; handSwipe.timer = 0; handSwipe.side = side; playClickSound(); }
+        function explodeSeed(sx, sy) { playSplitSound(); for (let i = 0; i < 8; i++) { let angle = (i * 45) * Math.PI / 180; seedFragments.push({ x: sx, y: sy, vx: Math.cos(angle) * 3, vy: Math.sin(angle) * 3 }); } }
+        function triggerPattern1_Ch2_2() { if (currentTurn !== "defense" || isGameOver) return; waterBeam.state = "warning"; waterBeam.timer = 0; waterBeam.targetX = playerX + 10; waterBeam.targetY = playerY + 10; playClickSound(); }
+        function triggerPattern2_Ch2_2() { if (currentTurn !== "defense" || isGameOver) return; playCrescentSound(); for (let i = 0; i < 5; i++) { fishes.push({ x: -20 - (i * 30), y: 120 + (i * 50), speed: 4 + Math.random() * 2 }); } }
+        function triggerPattern1_Losker() { if (currentTurn !== "defense" || isGameOver) return; thunderPunch.state = "warning"; thunderPunch.timer = 0; playClickSound(); }
+        function triggerPattern3_Losker() { if (currentTurn !== "defense" || isGameOver) return; let bx = enemy.x + 90; let by = enemy.y + 40; let angle = Math.atan2((playerY+10) - by, (playerX+10) - bx); homingLasers.push({ x: bx - 55, y: by + 10, vx: Math.cos(angle)*5, vy: Math.sin(angle)*5 }); homingLasers.push({ x: bx + 55, y: by + 10, vx: Math.cos(angle)*5, vy: Math.sin(angle)*5 }); playLaserSound(); }
+
+        // 샌즈 스타일 원형 회전 급류 생성 함수
+        function triggerSansBlasterPattern() {
+            if (currentTurn !== "defense" || isGameOver) return;
+            let centerX = 200;
+            let centerY = 200;
+            let totalBlasters = 8; // 원형을 이룰 블래스터 개수
+            
+            for (let i = 0; i < totalBlasters; i++) {
+                setTimeout(() => {
+                    if (currentTurn === "defense" && !isGameOver) {
+                        let angle = (i * (360 / totalBlasters)) * Math.PI / 180;
+                        // 중심에서 바깥쪽 반지름 140 공간에 배치
+                        let startX = centerX + Math.cos(angle) * 140;
+                        let startY = centerY + Math.sin(angle) * 140;
+                        
+                        blasters.push({
+                            x: startX,
+                            y: startY,
+                            targetX: centerX,
+                            targetY: centerY,
+                            angle: angle,
+                            timer: 0,
+                            state: "warning" // warning -> shoot -> done
+                        });
+                        playClickSound();
+                    }
+                }, i * 150); // 타다다닥 배치되는 샌즈 특유의 박자감 구현 (0.15초 간격)
+            }
+        }
+
+        function triggerElementArrow() {
+            if (currentTurn !== "defense" || isGameOver) return;
+            let targetAngle = Math.atan2((playerY + 10) - (enemy.y + 20), (playerX + 10) - (enemy.x + 20));
+            for(let i=0; i<3; i++) {
+                setTimeout(() => {
+                    if (currentTurn === "defense" && !isGameOver) {
+                        elementArrows.push({ x: enemy.x + 20, y: enemy.y + 20, vx: Math.cos(targetAngle)*6, vy: Math.sin(targetAngle)*6 });
+                        playLaserSound();
+                    }
+                }, i * 150);
+            }
+        }
+
+        let keys = {};
+        window.addEventListener("keydown", (e) => {
+            let key = e.key.toLowerCase(); keys[key] = true;
+            if (e.key === "ㅈ") keys["w"] = true; if (e.key === "ㅁ") keys["a"] = true;
+            if (e.key === "ㄴ") keys["s"] = true; if (e.key === "ㅇ") keys["d"] = true;
+            if ((e.key === "e" || e.key === "ㄷ") && isShieldReady && currentTurn === "defense" && !isGameOver) activateShield();
+        });
+        window.addEventListener("keyup", (e) => {
+            let key = e.key.toLowerCase(); keys[key] = false;
+            if (e.key === "ㅈ") keys["w"] = false; if (e.key === "ㅁ") keys["a"] = false;
+            if (e.key === "ㄴ") keys["s"] = false; if (e.key === "ㅇ") keys["d"] = false;
+        });
+
+        function activateShield() {
+            isShieldActive = true; isShieldReady = false;
+            shieldStatus.innerText = "⏳ 쉴드 작동 중"; shieldStatus.style.color = "#f43f5e";
+            playCrescentSound();
+            
+            let activeTime = isAwakened ? 5000 : 1000;
+            let cooldownTime = isAwakened ? 10000 : 4000;
+
+            setTimeout(() => {
+                isShieldActive = false; shieldStatus.innerText = "🔄 쉴드 충전 중"; shieldStatus.style.color = "#94a3b8";
+                setTimeout(() => { isShieldReady = true; if (!isGameOver) { shieldStatus.innerText = "🛡️ 쉴드 가능"; shieldStatus.style.color = "#38bdf8"; } }, cooldownTime);
+            }, activeTime);
+        }
+
+        function playerHit(damage, givesDot = false) {
+            if (isShieldActive) return;
+            let finalDamage = currentStage === 5 ? 5 : damage;
+
+            if (!isHitBlinking && !isGameOver) {
+                playHitSound(); hp -= finalDamage; isHitBlinking = true;
+                lastHitTime = Date.now();
+                
+                if (givesDot) {
+                    dotDamageTimer = 5; 
+                    lastDotTickTime = Date.now();
+                }
+
+                setTimeout(() => { isHitBlinking = false; }, 200);
+                if (hp <= 0) {
+                    hp = 0; isGameOver = true;
+                    setTimeout(() => { alert("게임 오버! 메인으로 이동합니다."); location.href = "index.html"; }, 500);
+                }
+                hpBoard.innerText = Math.round(hp) + " / " + maxHp;
+            }
+        }
+
+        function checkLineCollision(px, py, x1, y1, x2, y2, thickness) {
+            let A = px - x1; let B = py - y1; let C = x2 - x1; let D = y2 - y1;
+            let dot = A * C + B * D; let len_sq = C * C + D * D; let param = -1;
+            if (len_sq !== 0) param = dot / len_sq;
+            let xx, yy;
+            if (param < 0) { xx = x1; yy = y1; } else if (param > 1) { xx = x2; yy = y2; } else { xx = x1 + param * C; yy = y1 + param * D; }
+            let dx = px - xx; let dy = py - yy; return Math.sqrt(dx * dx + dy * dy) < thickness;
+        }
+
+        function updateGame() {
+            if (isGameOver || !isGameRunning) {
+                isAnimationLoopRunning = false;
+                return;
+            }
+
+            if (keys["w"] && playerY > 0) playerY -= playerSpeed;
+            if (keys["s"] && playerY < canvas.height - playerSize) playerY += playerSpeed;
+            if (keys["a"] && playerX > 0) playerX -= playerSpeed;
+            if (keys["d"] && playerX < canvas.width - playerSize) playerX += playerSpeed;
+
+            let currentTime = Date.now();
+
+            if (dotDamageTimer > 0) {
+                if (currentTime - lastDotTickTime >= 1000) {
+                    hp -= (currentStage === 5 ? 1 : 2);
+                    dotDamageTimer--;
+                    lastDotTickTime = currentTime;
+                    isHitBlinking = true;
+                    setTimeout(() => { isHitBlinking = false; }, 100);
+                    if (hp <= 0) {
+                        hp = 0; isGameOver = true;
+                        alert("화염 도트 데미지로 사망했습니다!");
+                        location.href = "index.html";
+                    }
+                    hpBoard.innerText = Math.round(hp) + " / " + maxHp;
+                }
+            } else {
+                if (currentTime - lastHitTime > healDelay && currentTime - lastHealTime > healInterval) {
+                    if (hp < maxHp) { hp += healAmount; if (hp > maxHp) hp = maxHp; hpBoard.innerText = Math.round(hp) + " / " + maxHp; }
+                    lastHealTime = currentTime;
+                }
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            let bx = enemy.x + (enemy.width / 2); let by = enemy.y + (enemy.height / 2); 
+            let activeStage = currentStage === 5 ? bossRushPhase : currentStage;
+
+            if (activeStage === 6 && currentTurn === "defense") {
+                let cycleCheck = patternTimer % 400;
+                if (!(elementPhase === 1 && cycleCheck >= 130 && cycleCheck <= 160)) {
+                    let diffX = (playerX + 10) - bx;
+                    let diffY = (playerY + 10) - by;
+                    let angleToPlayer = Math.atan2(diffY, diffX);
+                    let speed = elementPhase === 1 ? 1.5 : 2.2; 
+                    enemy.x += Math.cos(angleToPlayer) * speed;
+                    enemy.y += Math.sin(angleToPlayer) * speed;
+                } else {
+                    enemy.x += enemy.dashVx;
+                    enemy.y += enemy.dashVy;
+                }
+
+                if (enemy.x < 0) enemy.x = 0;
+                if (enemy.x + enemy.width > canvas.width) enemy.x = canvas.width - enemy.width;
+                if (enemy.y < 0) enemy.y = 0;
+                if (enemy.y + enemy.height > canvas.height) enemy.y = canvas.height - enemy.height;
+                
+                bx = enemy.x + (enemy.width / 2);
+                by = enemy.y + (enemy.height / 2);
+
+                if (playerX < enemy.x + enemy.width && playerX + playerSize > enemy.x && playerY < enemy.y + enemy.height && playerY + playerSize > enemy.y) {
+                    playerHit(10);
+                }
+            }
+
+            if (activeStage === 1) {
+                ctx.save(); ctx.strokeStyle = "#34d399"; ctx.lineWidth = 4; ctx.fillStyle = "#065f46"; ctx.beginPath(); ctx.arc(bx, by, 35, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.ellipse(bx, by, 25, 12, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.fillStyle = "#10b981"; ctx.beginPath(); ctx.arc(bx, by, 10, 0, Math.PI * 2); ctx.fill(); 
+                let leftHandOffset = 0; let rightHandOffset = 0; if (handSwipe.state === "shoot") { if (handSwipe.side === "left") leftHandOffset = (handSwipe.timer * 12); if (handSwipe.side === "right") rightHandOffset = (handSwipe.timer * 12); }
+                ctx.beginPath(); ctx.moveTo(bx - 30, by + 10); ctx.bezierCurveTo(bx - 100, by + 20, bx - 90, by + 120 + leftHandOffset, enemy.x + 20, enemy.y + 130 + leftHandOffset); ctx.lineWidth = 14; ctx.stroke(); ctx.beginPath(); ctx.moveTo(bx + 30, by + 10); ctx.bezierCurveTo(bx + 100, by + 20, bx + 90, by + 120 + rightHandOffset, enemy.x + 160, enemy.y + 130 + rightHandOffset); ctx.stroke(); ctx.fillStyle = "#34d399"; ctx.lineWidth = 2; let drawClaws = (hx, hy) => { ctx.beginPath(); ctx.moveTo(hx - 10, hy); ctx.lineTo(hx, hy + 15); ctx.lineTo(hx + 10, hy); ctx.closePath(); ctx.fill(); ctx.stroke(); }; drawClaws(enemy.x + 20, enemy.y + 130 + leftHandOffset); drawClaws(enemy.x + 160, enemy.y + 130 + rightHandOffset); ctx.restore();
+            } 
+            else if (activeStage === 2) {
+                let rby = enemy.y + 50; let waveMotion = Math.sin(patternTimer * 0.08) * 4; ctx.save(); ctx.shadowBlur = 20; ctx.shadowColor = "#0ea5e9"; ctx.fillStyle = "#0369a1"; ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(bx, rby - 40 + waveMotion); ctx.lineTo(bx - 20, rby - 75 + waveMotion); ctx.lineTo(bx + 10, rby - 70 + waveMotion); ctx.lineTo(bx + 30, rby - 40 + waveMotion); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = "#0f172a"; ctx.beginPath(); ctx.ellipse(bx, rby + waveMotion, 65, 45, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.fillStyle = "#1e3a8a"; ctx.beginPath(); ctx.moveTo(bx - 45, rby + 10 + waveMotion); ctx.lineTo(bx - 95, rby - 10 + waveMotion); ctx.lineTo(bx - 80, rby + 30 + waveMotion); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(bx + 45, rby + 10 + waveMotion); ctx.lineTo(bx + 95, rby - 10 + waveMotion); ctx.lineTo(bx + 80, rby + 30 + waveMotion); ctx.closePath(); ctx.fill(); ctx.stroke(); shadowColor = "#38bdf8"; ctx.shadowBlur = 10; ctx.fillStyle = "#38bdf8"; ctx.beginPath(); ctx.ellipse(bx - 25, rby + waveMotion, 8, 4, Math.PI/12, 0, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.ellipse(bx + 25, rby + waveMotion, 8, 4, -Math.PI/12, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+            }
+            else if (activeStage === 3) {
+                let hover = Math.sin(patternTimer * 0.07) * 7; 
+                ctx.save(); ctx.shadowBlur = 20; ctx.shadowColor = "#ef4444"; ctx.font = "50px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("🔥", bx + (Math.random()*2 - 1), by - 60 + hover); ctx.fillStyle = "#1e293b"; ctx.strokeStyle = "#f97316"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(bx - 50, by - 30 + hover); ctx.lineTo(bx + 50, by - 30 + hover); ctx.lineTo(bx + 35, by + 45 + hover); ctx.lineTo(bx - 35, by + 45 + hover); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.strokeStyle = "#ef4444"; ctx.beginPath(); ctx.moveTo(bx - 20, by - 10 + hover); ctx.lineTo(bx, by + 15 + hover); ctx.lineTo(bx + 20, by - 10 + hover); ctx.stroke(); ctx.save(); ctx.translate(bx - 60, by - 10 + hover); let swordAngle = -Math.PI / 4; if (fireSlash.state === "warning") { swordAngle = -Math.PI * 0.8 + (Math.sin(fireSlash.timer * 0.5) * 0.1); } else if (fireSlash.state === "shoot") { let progress = fireSlash.timer / 12; swordAngle = (-Math.PI * 0.8) + (Math.PI * 1.2 * progress); } ctx.rotate(swordAngle); ctx.fillStyle = "#facc15"; ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-10, -90); ctx.lineTo(0, -115); ctx.lineTo(10, -90); ctx.lineTo(10, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = "#334155"; ctx.fillRect(-25, -5, 50, 10); ctx.restore(); ctx.fillStyle = "#334155"; ctx.strokeStyle = "#facc15"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(bx + 50, by - 15 + hover); ctx.lineTo(bx + 85, by - 15 + hover); ctx.lineTo(bx + 80, by + 35 + hover); ctx.lineTo(bx + 67, by + 50 + hover); ctx.lineTo(bx + 55, by + 35 + hover); ctx.closePath(); ctx.fill(); ctx.stroke(); if (shieldActionTimer > 0) { shieldActionTimer--; ctx.fillStyle = shieldActionText === "패링!" ? "#ef4444" : "#ffffff"; ctx.font = "bold 16px Arial"; ctx.textAlign = "center"; ctx.fillText(shieldActionText, bx + 67, by - 30 + hover); } ctx.restore();
+            }
+            else if (activeStage === 4) {
+                let floatMotion = Math.sin(patternTimer * 0.06) * 6; ctx.save(); ctx.shadowBlur = 22; ctx.shadowColor = "#a855f7"; ctx.fillStyle = "#312e81"; ctx.strokeStyle = "#facc15"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(bx, by - 40 + floatMotion); ctx.lineTo(bx - 40, by + 30 + floatMotion); ctx.lineTo(bx + 40, by + 30 + floatMotion); ctx.closePath(); ctx.fill(); ctx.stroke(); let orbOffset = Math.sin(patternTimer * 0.1) * 15; ctx.fillStyle = "#facc15"; ctx.shadowColor = "#facc15"; ctx.shadowBlur = 10; ctx.beginPath(); ctx.arc(bx - 55, by + 10 + orbOffset, 10, 0, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.arc(bx + 55, by + 10 - orbOffset, 10, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+            }
+            else if (activeStage === 6) { 
+                ctx.save();
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = elementPhase === 1 ? "#eab308" : "#ec4899";
+                ctx.fillStyle = elementPhase === 1 ? "#1e1b4b" : "#4c0519";
+                ctx.strokeStyle = elementPhase === 1 ? "#eab308" : "#f43f5e";
+                ctx.lineWidth = 3;
+                ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+                ctx.strokeRect(enemy.x, enemy.y, enemy.width, enemy.height);
+
+                ctx.save();
+                ctx.translate(enemy.x + 20, enemy.y + 20);
+                let rotation = (patternTimer * 0.05);
+                ctx.rotate(rotation);
+                ctx.fillStyle = "#ffffff";
+                ctx.strokeStyle = "#38bdf8";
+                ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(-4, -45); ctx.lineTo(0, -55); ctx.lineTo(4, -45); ctx.lineTo(4, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+                ctx.restore();
+                ctx.restore();
+            }
+
+            if (currentTurn === "attack" && attackEffectTimer > 0) {
+                attackEffectTimer--; ctx.save(); ctx.shadowBlur = 15;
+                if (isAwakened) { ctx.shadowColor = "#38bdf8"; ctx.strokeStyle = "#eab308"; ctx.lineWidth = 20; } 
+                else if (equippedWeapon === "thorn") { ctx.shadowColor = "#10b981"; ctx.strokeStyle = "#a7f3d0"; ctx.lineWidth = 12; } 
+                else { ctx.shadowColor = activeStage === 1 ? "#34d399" : (activeStage === 2 ? "#38bdf8" : (activeStage === 3 ? "#ef4444" : (activeStage === 4 ? "#a855f7" : "#eab308"))); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 6; }
+                ctx.beginPath(); ctx.moveTo(playerX + 10, playerY); ctx.lineTo(bx, by); ctx.stroke(); ctx.restore();
+            }
+
+            if (currentTurn === "defense") {
+                patternTimer++;
+                
+                if (activeStage === 1) {
+                    if (patternTimer % 180 === 1) triggerPattern1_Ch2_1(); if (patternTimer === 80) triggerPattern2_Ch2_1("left"); if (patternTimer === 180) triggerPattern2_Ch2_1("right"); 
+                    for (let i = 0; i < seeds.length; i++) { let s = seeds[i]; s.x += s.vx; s.y += s.vy; ctx.fillStyle = "#f59e0b"; ctx.beginPath(); ctx.arc(s.x, s.y, 8, 0, Math.PI * 2); ctx.fill(); if (playerX < s.x + 8 && playerX + playerSize > s.x - 8 && playerY < s.y + 8 && playerY + playerSize > s.y - 8) { playerHit(15); seeds.splice(i, 1); i--; continue; } if (s.x <= 0 || s.x >= canvas.width || s.y >= canvas.height) { explodeSeed(s.x, s.y); seeds.splice(i, 1); i--; } }
+                    for (let i = 0; i < seedFragments.length; i++) { let f = seedFragments[i]; f.x += f.vx; f.y += f.vy; ctx.fillStyle = "#10b981"; ctx.beginPath(); ctx.arc(f.x, f.y, 4, 0, Math.PI * 2); ctx.fill(); if (playerX < f.x + 4 && playerX + playerSize > f.x - 4 && playerY < f.y + 4 && playerY + playerSize > f.y - 4) { playerHit(5); seedFragments.splice(i, 1); i--; } } seedFragments = seedFragments.filter(f => f.y < canvas.height && f.x > 0 && f.x < canvas.width);
+                    if (handSwipe.state === "warning") { handSwipe.timer++; ctx.fillStyle = "rgba(239, 68, 68, 0.35)"; if (handSwipe.side === "left") ctx.fillRect(0, 100, 200, 300); else ctx.fillRect(200, 100, 200, 300); if (handSwipe.timer > 40) { handSwipe.state = "shoot"; handSwipe.timer = 0; playEnemyLaserSound(); } } else if (handSwipe.state === "shoot") { handSwipe.timer++; ctx.fillStyle = "rgba(248, 113, 113, 0.6)"; let attackX = (handSwipe.side === "left") ? 0 : 200; ctx.fillRect(attackX, 100, 200, 300); if (playerX + playerSize > attackX && playerX < attackX + 200 && playerY + playerSize > 100) playerHit(30); if (handSwipe.timer > 15) handSwipe.state = "none"; }
+                    if (eyeLaser.state === "warning") { eyeLaser.timer++; if (Math.floor(eyeLaser.timer / 4) % 2 === 0) { ctx.strokeStyle = "rgba(239, 68, 68, 0.4)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(eyeLaser.targetX, eyeLaser.targetY); ctx.stroke(); } if (eyeLaser.timer > 45) { eyeLaser.state = "shoot"; eyeLaser.timer = 0; playEnemyLaserSound(); } } else if (eyeLaser.state === "shoot") { eyeLaser.timer++; ctx.save(); ctx.shadowBlur = 10; ctx.shadowColor = "#ef4444"; ctx.strokeStyle = "#f87171"; ctx.lineWidth = 20; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(eyeLaser.targetX, eyeLaser.targetY); ctx.stroke(); ctx.restore(); if (checkLineCollision(playerX + 10, playerY + 10, bx, by, eyeLaser.targetX, eyeLaser.targetY, 15)) playerHit(currentStage === 5 ? 1 : 3); if (eyeLaser.timer > 25) eyeLaser.state = "none"; }
+                } 
+                else if (activeStage === 2) {
+                    if (patternTimer % 180 === 1) triggerPattern1_Ch2_2(); if (patternTimer % 180 === 90) triggerPattern2_Ch2_2(); 
+                    ctx.fillStyle = "rgba(14, 165, 233, 0.2)"; ctx.fillRect(0, 250, canvas.width, 150); let waveCycle = patternTimer % 180; if (waveCycle > 140) { ctx.fillStyle = "rgba(56, 189, 248, 0.6)"; let waveHeight = (waveCycle - 140) * 8; ctx.fillRect(0, canvas.height - waveHeight, canvas.width, waveHeight); if (playerY + playerSize > canvas.height - waveHeight) playerHit(2); } else if (waveCycle > 100) { ctx.fillStyle = "rgba(239, 68, 68, 0.3)"; ctx.fillRect(0, 380, canvas.width, 20); }
+                    if (waterBeam.state === "warning") { waterBeam.timer++; if (Math.floor(waterBeam.timer / 4) % 2 === 0) { ctx.strokeStyle = "rgba(56, 189, 248, 0.4)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(waterBeam.targetX, waterBeam.targetY); ctx.stroke(); } if (waterBeam.timer > 45) { waterBeam.state = "shoot"; waterBeam.timer = 0; playEnemyLaserSound(); } } else if (waterBeam.state === "shoot") { waterBeam.timer++; ctx.save(); ctx.shadowBlur = 10; ctx.shadowColor = "#0284c7"; ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 30; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(waterBeam.targetX, waterBeam.targetY); ctx.stroke(); ctx.restore(); if (checkLineCollision(playerX + 10, playerY + 10, bx, by, waterBeam.targetX, waterBeam.targetY, 20)) playerHit(currentStage === 5 ? 1 : 4); if (waterBeam.timer > 25) waterBeam.state = "none"; }
+                    for (let i = 0; i < fishes.length; i++) { let f = fishes[i]; f.x += f.speed; ctx.fillStyle = "#7dd3fc"; ctx.beginPath(); ctx.ellipse(f.x, f.y, 12, 6, 0, 0, Math.PI * 2); ctx.fill(); if (playerX < f.x + 12 && playerX + playerSize > f.x - 12 && playerY < f.y + 6 && playerY + playerSize > f.y - 6) { playerHit(20); fishes.splice(i, 1); i--; } } fishes = fishes.filter(f => f.x < canvas.width + 20);
+                }
+                else if (activeStage === 3) {
+                    if (patternTimer % 50 === 1) triggerPattern1_Ignis(); if (patternTimer % 180 === 40) triggerPattern2_Ignis(); if (patternTimer % 180 === 120) triggerPattern3_Ignis(); if (patternTimer % 240 === 80) triggerPattern4_Ignis(); 
+                    for (let i = 0; i < fireballs.length; i++) { let f = fireballs[i]; f.x += f.vx; f.y += f.vy; ctx.save(); ctx.shadowBlur = 10; ctx.shadowColor = "#f97316"; ctx.fillStyle = "#facc15"; ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI*2); ctx.fill(); ctx.restore(); if (Math.sqrt(Math.pow((playerX+10)-f.x,2)+Math.pow((playerY+10)-f.y,2)) < f.r + 10) { playerHit(10, true); fireballs.splice(i, 1); i--; } } fireballs = fireballs.filter(f => f.y < 420 && f.y > -20 && f.x > -20 && f.x < 420);
+                    if (fireSlash.state === "warning") { fireSlash.timer++; ctx.fillStyle = "rgba(239, 68, 68, 0.25)"; ctx.fillRect(0, 150, canvas.width, 100); if (fireSlash.timer > 40) { fireSlash.state = "shoot"; fireSlash.timer = 0; playEnemyLaserSound(); } } else if (fireSlash.state === "shoot") { fireSlash.timer++; ctx.fillStyle = "rgba(249, 115, 22, 0.7)"; ctx.fillRect(0, 150, canvas.width, 100); if (playerY + playerSize > 150 && playerY < 250) { playerHit(20, true); } if (fireSlash.timer > 12) { fireSlash.count++; if (fireSlash.count < 2) { fireSlash.state = "warning"; fireSlash.timer = 0; } else { fireSlash.state = "none"; } } }
+                    for (let i = 0; i < fireRain.length; i++) { let r = fireRain[i]; r.y += r.speed; ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, Math.PI*2); ctx.fill(); if (playerX < r.x + r.r && playerX + playerSize > r.x - r.r && playerY < r.y + r.r && playerY + playerSize > r.y - r.r) { playerHit(12); fireRain.splice(i, 1); i--; } } fireRain = fireRain.filter(r => r.y < canvas.height + 10);
+                    if (fireCannon.state === "warning") { fireCannon.timer++; ctx.strokeStyle = "rgba(254, 240, 138, 0.3)"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(0, 400); ctx.moveTo(bx, by); ctx.lineTo(400, 400); ctx.stroke(); if (fireCannon.timer > 40) { fireCannon.state = "shoot"; fireCannon.timer = 0; playEnemyLaserSound(); } } else if (fireCannon.state === "shoot") { fireCannon.timer++; ctx.save(); ctx.shadowBlur = 15; ctx.shadowColor = "#f97316"; ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 30; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(0, 400); ctx.moveTo(bx, by); ctx.lineTo(400, 400); ctx.stroke(); ctx.restore(); let px = playerX + 10; let py = playerY + 10; if (checkLineCollision(px, py, bx, by, 0, 400, 20) || checkLineCollision(px, py, bx, by, 400, 400, 20)) { playerHit(currentStage === 5 ? 1 : 4); } if (fireCannon.timer > 25) fireCannon.state = "none"; }
+                }
+                else if (activeStage === 4) {
+                    if (patternTimer % 120 === 1) triggerPattern1_Losker(); if (patternTimer % 180 === 10) triggerPattern3_Losker();
+                    if (Math.random() < 0.18) { rainDrops.push({ x: Math.random() * canvas.width, y: -10, speed: 4.5 }); }
+                    rainDrops.forEach((d, idx) => { d.y += d.speed; ctx.fillStyle = "#38bdf8"; ctx.fillRect(d.x, d.y, 2, 7); if (playerX < d.x + 2 && playerX + playerSize > d.x && playerY < d.y + 7 && playerY + playerSize > d.y) { playerHit(2); rainDrops.splice(idx, 1); } }); rainDrops = rainDrops.filter(d => d.y < canvas.height);
+                    if (currentTime - lastStrikeTime > 2500 && enemy.hp > 70) { thunderStrikes.push({ x: playerX + 10, timer: 0, state: "warning" }); lastStrikeTime = currentTime; }
+                    if (enemy.hp <= 70 && patternTimer % 7 === 0) { thunderStrikes.push({ x: Math.random() * canvas.width, timer: 0, state: "warning" }); }
+                    for (let i = 0; i < thunderStrikes.length; i++) { let t = thunderStrikes[i]; if (t.state === "warning") { t.timer++; ctx.strokeStyle = "rgba(250, 204, 21, 0.3)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(t.x, 0); ctx.lineTo(t.x, canvas.height); ctx.stroke(); if (t.timer > 35) { t.state = "shoot"; t.timer = 0; playSplitSound(); screenFlashTimer = 3; } } else if (t.state === "shoot") { t.timer++; ctx.save(); ctx.shadowBlur = 12; ctx.shadowColor = "#facc15"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 14; ctx.beginPath(); ctx.moveTo(t.x, 0); ctx.lineTo(t.x, canvas.height); ctx.stroke(); ctx.restore(); if (playerX + playerSize > t.x - 7 && playerX < t.x + 7) { playerHit(12); } if (t.timer > 8) { thunderStrikes.splice(i, 1); i--; } } }
+                    if (thunderPunch.state === "warning") { thunderPunch.timer++; ctx.fillStyle = "rgba(168, 85, 247, 0.25)"; ctx.fillRect(bx - 35, 0, 70, canvas.height); if (thunderPunch.timer > 45) { thunderPunch.state = "shoot"; thunderPunch.timer = 0; playEnemyLaserSound(); screenFlashTimer = 5; } } else if (thunderPunch.state === "shoot") { thunderPunch.timer++; ctx.save(); ctx.shadowBlur = 20; ctx.shadowColor = "#facc15"; ctx.fillStyle = "#facc15"; ctx.fillRect(bx - 35, 0, 70, canvas.height); ctx.restore(); if (playerX + playerSize > bx - 35 && playerX < bx + 35) { playerHit(25); } if (thunderPunch.timer > 18) thunderPunch.state = "none"; }
+                    for (let i = 0; i < homingLasers.length; i++) { let h = homingLasers[i]; h.x += h.vx; h.y += h.vy; ctx.fillStyle = "#a855f7"; ctx.beginPath(); ctx.arc(h.x, h.y, 6, 0, Math.PI * 2); ctx.fill(); if (playerX < h.x + 6 && playerX + playerSize > h.x - 6 && playerY < h.y + 6 && playerY + playerSize > h.y - 6) { playerHit(8); homingLasers.splice(i, 1); i--; } } homingLasers = homingLasers.filter(h => h.y < 420 && h.x > -20 && h.x < 420);
+                }
+                else if (activeStage === 6) {
+                    if (elementPhase === 1) {
+                        let cycle = patternTimer % 400;
+
+                        if (cycle === 1) {
+                            let targetAngle = Math.atan2((playerY+10) - by, (playerX+10) - bx);
+                            fireballs.push({ x: bx, y: by, vx: Math.cos(targetAngle)*7, vy: Math.sin(targetAngle)*7, r: 36 });
+                            playCrescentSound();
+                        }
+                        
+                        if (cycle >= 100 && cycle < 130) {
+                            ctx.save();
+                            ctx.shadowBlur = 20; ctx.shadowColor = "#facc15";
+                            ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 4;
+                            ctx.strokeRect(enemy.x, enemy.y, enemy.width, enemy.height);
+                            ctx.restore();
+                            
+                            if (cycle === 129) {
+                                let targetAngle = Math.atan2((playerY + 10) - by, (playerX + 10) - bx);
+                                enemy.dashVx = Math.cos(targetAngle) * 12;
+                                enemy.dashVy = Math.sin(targetAngle) * 12;
+                                playEnemyLaserSound();
+                            }
+                        }
+                        else if (cycle >= 130 && cycle <= 160) {
+                            ctx.save();
+                            ctx.fillStyle = "rgba(250, 204, 21, 0.45)";
+                            ctx.fillRect(enemy.x - 10, enemy.y - 10, enemy.width + 20, enemy.height + 20);
+                            ctx.restore();
+
+                            if (playerX < enemy.x + enemy.width && playerX + playerSize > enemy.x && 
+                                playerY < enemy.y + enemy.height && playerY + playerSize > enemy.y) {
+                                playerHit(25); 
+                            }
+                        }
+
+                        if (cycle > 160 && cycle < 260) {
+                            if (Math.random() < 0.15) {
+                                rainDrops.push({ x: Math.random() * canvas.width, y: -10, speed: 5.5 });
+                            }
+                        }
+
+                        if (cycle === 280) {
+                            thunderStrikes.push({ x: playerX + 10, timer: 0, state: "warning" }); 
+                        }
+
+                        ctx.save();
+                        ctx.fillStyle = "rgba(2, 6, 23, 0.55)";
+                        ctx.fillRect(0, 0, canvas.width, canvas.height); 
+                        let moonX = 200, moonY = 120, moonRadius = 45;
+                        ctx.shadowBlur = 25; ctx.shadowColor = "#fde047";
+                        ctx.fillStyle = "#fef08a";
+                        ctx.beginPath(); ctx.arc(moonX, moonY, moonRadius, 0, Math.PI * 2); ctx.fill();
+                        ctx.restore();
+                        
+                        let distToMoon = Math.sqrt(Math.pow((playerX + 10) - moonX, 2) + Math.pow((playerY + 10) - moonY, 2));
+                        if (distToMoon < moonRadius + 10) {
+                            hp = 0; isGameOver = true;
+                            alert("🌕 허무의 밤: 달의 심연에 닿아 즉사했습니다!");
+                            location.href = "index.html";
+                        } else if (distToMoon < moonRadius + 70) {
+                            playerHit(0.5); 
+                        }
+                    } 
+                    else if (elementPhase === 2) {
+                        let cycle2 = patternTimer % 500;
+
+                        // 300주기마다 샌즈 블래스터 패턴 연속 급류 발동!
+                        if (cycle2 === 1) {
+                            triggerSansBlasterPattern();
+                        }
+
+                        ctx.save();
+                        if (cycle2 < 30) {
+                            if (Math.floor(patternTimer / 4) % 2 === 0) {
+                                ctx.strokeStyle = "rgba(239, 68, 68, 0.6)"; ctx.lineWidth = 2;
+                                ctx.beginPath(); ctx.moveTo(0, canvas.height - 65); ctx.lineTo(canvas.width, canvas.height - 65); ctx.stroke();
+                            }
+                        } else if (cycle2 >= 30 && cycle2 < 100) {
+                            ctx.fillStyle = "rgba(168, 85, 247, 0.15)";
+                            ctx.fillRect(0, canvas.height - 65, canvas.width, 65);
+                            ctx.strokeStyle = "#a855f7"; ctx.lineWidth = 3;
+                            ctx.beginPath(); ctx.moveTo(0, canvas.height - 65); ctx.lineTo(canvas.width, canvas.height - 65); ctx.stroke();
+                            if (playerY + playerSize > canvas.height - 65) {
+                                playerHit(1); 
+                            }
+                        }
+                        ctx.restore();
+
+                        if (cycle2 === 120) {
+                            fireSlash.state = "warning"; fireSlash.timer = 0; fireSlash.count = 0;
+                        }
+
+                        if (cycle2 >= 240 && cycle2 < 360) {
+                            ctx.save();
+                            let streamAngle = (patternTimer * 0.03);
+                            ctx.strokeStyle = "rgba(14, 165, 233, 0.75)"; ctx.lineWidth = 25;
+                            ctx.shadowBlur = 15; ctx.shadowColor = "#38bdf8";
+                            let lx1 = bx + Math.cos(streamAngle) * 400;
+                            let ly1 = by + Math.sin(streamAngle) * 400;
+                            let lx2 = bx - Math.cos(streamAngle) * 400;
+                            let ly2 = by - Math.sin(streamAngle) * 400;
+                            ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(lx1, ly1); ctx.moveTo(bx, by); ctx.lineTo(lx2, ly2); ctx.stroke();
+                            ctx.restore();
+                            if (checkLineCollision(playerX+10, playerY+10, bx, by, lx1, ly1, 18) || checkLineCollision(playerX+10, playerY+10, bx, by, lx2, ly2, 18)) {
+                                playerHit(2);
+                            }
+                        }
+
+                        if (cycle2 === 380) {
+                            triggerElementArrow();
+                        }
+
+                        if (!meteorTriggered && turnTimer <= 12) {
+                            meteorTriggered = true;
+                            meteor.active = true;
+                            meteor.x = 0; meteor.y = -100;
+                        }
+                        if (meteor.active) {
+                            meteor.x += meteor.speed * 1.1;
+                            meteor.y += meteor.speed * 1.5;
+                            ctx.save();
+                            ctx.shadowBlur = 30; ctx.shadowColor = "#f97316";
+                            ctx.fillStyle = "#ea580c";
+                            ctx.beginPath(); ctx.arc(meteor.x, meteor.y, meteor.r, 0, Math.PI * 2); ctx.fill();
+                            ctx.restore();
+
+                            let distToMeteor = Math.sqrt(Math.pow((playerX+10)-meteor.x, 2) + Math.pow((playerY+10)-meteor.y, 2));
+                            if (distToMeteor < meteor.r + 8) {
+                                playerHit(30);
+                            }
+                            if (meteor.y > canvas.height + 150) meteor.active = false;
+                        }
+                    }
+
+                    // 샌즈 블래스터 급류 업데이트 및 충돌 연산
+                    for (let i = 0; i < blasters.length; i++) {
+                        let b = blasters[i];
+                        b.timer++;
+
+                        if (b.state === "warning") {
+                            // 경고선 그리기
+                            ctx.save();
+                            ctx.strokeStyle = "rgba(255, 0, 0, 0.35)";
+                            ctx.lineWidth = 2;
+                            ctx.beginPath();
+                            ctx.moveTo(b.x, b.y);
+                            // 원형 중심을 관통하는 레이저 가이드선
+                            let lx = b.x - Math.cos(b.angle) * 500;
+                            let ly = b.y - Math.sin(b.angle) * 500;
+                            ctx.lineTo(lx, ly);
+                            ctx.stroke();
+                            ctx.restore();
+
+                            // 블래스터 헤드 (하얀 사각형으로 가스터블래스터 느낌 연출)
+                            ctx.save();
+                            ctx.fillStyle = "#ffffff";
+                            ctx.strokeStyle = "#475569";
+                            ctx.lineWidth = 2;
+                            ctx.fillRect(b.x - 8, b.y - 8, 16, 16);
+                            ctx.restore();
+
+                            if (b.timer > 30) { // 0.5초 경고 후 발사
+                                b.state = "shoot";
+                                b.timer = 0;
+                                playEnemyLaserSound();
+                            }
+                        } 
+                        else if (b.state === "shoot") {
+                            let lx = b.x - Math.cos(b.angle) * 500;
+                            let ly = b.y - Math.sin(b.angle) * 500;
+
+                            // 두꺼운 레이저 광선 발사 연출
+                            ctx.save();
+                            ctx.shadowBlur = 15;
+                            ctx.shadowColor = "#38bdf8";
+                            ctx.strokeStyle = "#ffffff";
+                            ctx.lineWidth = 24;
+                            ctx.beginPath();
+                            ctx.moveTo(b.x, b.y);
+                            ctx.lineTo(lx, ly);
+                            ctx.stroke();
+                            ctx.restore();
+
+                            // 레이저 헤드 유지
+                            ctx.save();
+                            ctx.fillStyle = "#cbd5e1";
+                            ctx.fillRect(b.x - 10, b.y - 10, 20, 20);
+                            ctx.restore();
+
+                            // 충돌 체크 (선분 충돌 이용, 데미지 15)
+                            if (checkLineCollision(playerX + 10, playerY + 10, b.x, b.y, lx, ly, 14)) {
+                                playerHit(15);
+                            }
+
+                            if (b.timer > 15) { // 0.25초 동안 발사 후 소멸
+                                b.state = "done";
+                            }
+                        }
+                    }
+                    // 사용이 끝난 블래스터는 배열에서 청소
+                    blasters = blasters.filter(b => b.state !== "done");
+
+                    for (let i = 0; i < fireballs.length; i++) {
+                        let f = fireballs[i]; f.x += f.vx; f.y += f.vy;
+                        ctx.save(); ctx.shadowBlur = 10; ctx.shadowColor = "#f97316";
+                        ctx.fillStyle = "#facc15"; ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI*2); ctx.fill(); ctx.restore();
+                        if (Math.sqrt(Math.pow((playerX+10)-f.x,2)+Math.pow((playerY+10)-f.y,2)) < f.r + 10) { playerHit(14, true); fireballs.splice(i, 1); i--; }
+                    }
+                    fireballs = fireballs.filter(f => f.y < 500 && f.y > -50 && f.x > -50 && f.x < 500);
+
+                    if (fireSlash.state === "warning") {
+                        fireSlash.timer++; ctx.fillStyle = "rgba(239, 68, 68, 0.25)"; ctx.fillRect(0, enemy.y - 30, canvas.width, 100); 
+                        if (fireSlash.timer > 35) { fireSlash.state = "shoot"; fireSlash.timer = 0; playEnemyLaserSound(); }
+                    } else if (fireSlash.state === "shoot") {
+                        fireSlash.timer++; ctx.fillStyle = "rgba(249, 115, 22, 0.7)"; ctx.fillRect(0, enemy.y - 30, canvas.width, 100);
+                        if (playerY + playerSize > enemy.y - 30 && playerY < enemy.y + 70) { playerHit(25, true); }
+                        if (fireSlash.timer > 10) fireSlash.state = "none";
+                    }
+
+                    rainDrops.forEach((d, idx) => { d.y += d.speed; ctx.fillStyle = "#38bdf8"; ctx.fillRect(d.x, d.y, 2, 8); if (playerX < d.x + 2 && playerX + playerSize > d.x && playerY < d.y + 8 && playerY + playerSize > d.y) { playerHit(2); rainDrops.splice(idx, 1); } }); rainDrops = rainDrops.filter(d => d.y < canvas.height);
+                    
+                    for (let i = 0; i < thunderStrikes.length; i++) { 
+                        let t = thunderStrikes[i]; 
+                        if (t.state === "warning") { 
+                            t.timer++; ctx.strokeStyle = "rgba(139, 92, 246, 0.35)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(t.x, 0); ctx.lineTo(t.x, canvas.height); ctx.stroke(); 
+                            if (t.timer > 30) { t.state = "shoot"; t.timer = 0; playSplitSound(); } 
+                        } else if (t.state === "shoot") { 
+                            t.timer++; ctx.save(); ctx.shadowBlur = 12; ctx.shadowColor = "#a7f3d0"; ctx.strokeStyle = "#10b981"; ctx.lineWidth = 16; ctx.beginPath(); ctx.moveTo(t.x, 0); ctx.lineTo(t.x, canvas.height); ctx.stroke(); ctx.restore(); 
+                            if (playerX + playerSize > t.x - 8 && playerX < t.x + 8) { playerHit(15); } 
+                            if (t.timer > 8) { thunderStrikes.splice(i, 1); i--; } 
+                        } 
+                    }
+
+                    for (let i = 0; i < elementArrows.length; i++) {
+                        let arr = elementArrows[i]; arr.x += arr.vx; arr.y += arr.vy;
+                        ctx.fillStyle = "#34d399"; ctx.fillRect(arr.x, arr.y, 5, 5);
+                        if (playerX < arr.x + 5 && playerX + playerSize > arr.x && playerY < arr.y + 5 && playerY + playerSize > arr.y) {
+                            playerHit(12); elementArrows.splice(i, 1); i--;
+                        }
+                    }
+                    elementArrows = elementArrows.filter(arr => arr.y < 420 && arr.y > -20 && arr.x > -20 && arr.x < 420);
+                }
+            }
+
+            ctx.save();
+            if (isHitBlinking) ctx.fillStyle = "#ffffff";
+            else ctx.fillStyle = activeStage === 1 ? "#6ee7b7" : (activeStage === 2 ? "#38bdf8" : (activeStage === 3 ? "#facc15" : (activeStage === 4 ? "#c084fc" : "#f43f5e")));
+            ctx.fillRect(playerX, playerY, playerSize, playerSize);
+            if (dotDamageTimer > 0) { ctx.fillStyle = "#ef4444"; ctx.fillRect(playerX + Math.random()*20 - 5, playerY - 8, 6, 6); }
+            if (isShieldActive) { ctx.strokeStyle = activeStage === 3 ? "#ef4444" : (activeStage === 4 ? "#facc15" : "#0ea5e9"); ctx.lineWidth = 4; ctx.fillStyle = "rgba(56, 189, 248, 0.25)"; ctx.beginPath(); ctx.arc(playerX + playerSize/2, playerY + playerSize/2, playerSize + 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+            ctx.restore();
+
+            if (screenFlashTimer > 0) { screenFlashTimer--; ctx.fillStyle = "rgba(255, 255, 255, 0.35)"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+            requestAnimationFrame(updateGame);
+        }
+
+        function playClickSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sine'; osc.frequency.setValueAtTime(600, audioCtx.currentTime); gain.gain.setValueAtTime(0.1, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.05); osc.start(); osc.stop(audioCtx.currentTime + 0.05); }
+        function playHitSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'triangle'; osc.frequency.setValueAtTime(120, audioCtx.currentTime); gain.gain.setValueAtTime(0.3, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.1); osc.start(); osc.stop(audioCtx.currentTime + 0.1); }
+        function playLaserSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(800, audioCtx.currentTime); gain.gain.setValueAtTime(0.15, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15); osc.start(); osc.stop(audioCtx.currentTime + 0.15); }
+        function playSplitSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'square'; osc.frequency.setValueAtTime(1000, audioCtx.currentTime); gain.gain.setValueAtTime(0.08, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.06); osc.start(); osc.stop(audioCtx.currentTime + 0.06); }
+        function playEnemyLaserSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(350, audioCtx.currentTime); gain.gain.setValueAtTime(0.15, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.4); osc.start(); osc.stop(audioCtx.currentTime + 0.4); }
+        function playCrescentSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'triangle'; osc.frequency.setValueAtTime(500, audioCtx.currentTime); gain.gain.setValueAtTime(0.1, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1); osc.start(); osc.stop(audioCtx.currentTime + 0.1); }
+    </script>
+</body>
+</html>

@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>간단한 탄막 게임 - 챕터 1</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+        #gameContainer { width: 440px; margin: 20px auto; }
+        canvas { background-color: #020617; display: block; margin: 0 auto; border: 3px solid #38bdf8; border-radius: 8px; box-shadow: 0 0 25px rgba(56, 189, 248, 0.2); }
+        .stage-btn-container { text-align: center; margin-bottom: 15px; }
+        .btn { background-color: #0284c7; color: white; border: none; padding: 8px 16px; font-size: 14px; font-weight: bold; cursor: pointer; border-radius: 6px; margin: 5px; transition: 0.2s; }
+        .btn:hover { background-color: #0369a1; }
+        .game-credit { text-align: center; font-size: 11px; color: #64748b; margin-top: 15px; line-height: 1.4; }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <div class="stage-btn-container">
+            <button class="btn" onclick="playClickSound(); startGame(1)">1-1</button>
+            <button class="btn" onclick="playClickSound(); startGame(2)">1-2</button>
+            <button class="btn" onclick="playClickSound(); startGame(3)" style="background-color: #a855f7;">1-3</button>
+            <button class="btn" onclick="playClickSound(); startGame(4)" style="background-color: #64748b;">1-4</button>
+            <button class="btn" onclick="playClickSound(); startGame(5)" style="background-color: #ef4444;">FINAL</button>
+            <button class="btn" onclick="playClickSound(); exitToShop()" style="background-color: #475569;">🏠 상점으로</button>
+        </div>
+
+        <h2 id="gameTitle" style="text-align: center; color: #38bdf8;">스테이지를 선택하세요!</h2>
+        
+        <h3 id="turnIndicator" style="text-align: center; color: #0f172a; background-color: #f59e0b; padding: 6px; margin: 10px auto; border-radius: 6px; font-weight: bold; display: none;">
+            현재 턴: 🛡️ 버티기 (남은 시간: 15초)
+        </h3>
+
+        <h3 id="hpBoardContainer" style="text-align: center; display: none;">
+            내 HP: <span id="hpBoard" style="color: #ef4444;">100 / 100</span> | 
+            적 HP: <span id="enemyHpBoard" style="color: #a855f7;">300 / 300</span>
+        </h3>
+        
+        <canvas id="gameCanvas" width="400" height="400"></canvas>
+
+        <div class="game-credit">
+            🎵 <b>BGM Credit:</b> Music provided by NoCopyrightSounds (NCS)<br>
+            지정된 공식 유튜브/스포티파이 링크를 게임 배포 페이지에 함께 적어주세요!
+        </div>
+    </div>
+
+    <script>
+        const gameTitle = document.getElementById("gameTitle");
+        const turnIndicator = document.getElementById("turnIndicator");
+        const hpBoardContainer = document.getElementById("hpBoardContainer");
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const hpBoard = document.getElementById("hpBoard");
+        const enemyHpBoard = document.getElementById("enemyHpBoard");
+
+        const stage1_2_Bgm = new Audio('stage1_2_bgm.mp3');
+        stage1_2_Bgm.loop = true; stage1_2_Bgm.volume = 0.2;  
+
+        const stage3_4_Bgm = new Audio('stage3_4_bgm.mp3');
+        stage3_4_Bgm.loop = true; stage3_4_Bgm.volume = 0.2;  
+
+        const bossPhase1Bgm = new Audio('boss_phase1.mp3');
+        bossPhase1Bgm.loop = true; bossPhase1Bgm.volume = 0.25;
+
+        const bossPhase2Bgm = new Audio('boss_phase2.mp3');
+        bossPhase2Bgm.loop = true; bossPhase2Bgm.volume = 0.25;
+
+        let coins = parseInt(localStorage.getItem("bulletGame_coins")) || 0;
+        let equippedWeapon = localStorage.getItem("bulletGame_equipped") || "basic";
+
+        if (equippedWeapon === "leaf" || equippedWeapon === "thorn") {
+            equippedWeapon = "basic";
+            localStorage.setItem("bulletGame_equipped", "basic");
+        }
+
+        let currentStage = 0;
+        let isGameRunning = false; 
+        let isGameOver = false;
+
+        let playerX = 180; let playerY = 300; const playerSize = 20; const playerSpeed = 5;
+        let hp = 100; const maxHp = 100; let isHitBlinking = false;
+        let lastHitTime = 0; let lastHealTime = 0; const healDelay = 3000; const healInterval = 1000; const healAmount = 5;
+        let isShieldActive = false; let isShieldReady = true;
+
+        let beams = []; let missiles = []; const missileSpeed = 4;
+        let eyeOrbs = []; let eyeParticles = []; let isUltActive = false;
+        let waves = []; let lastWaveTime = 0; let spacePressedThisFrame = false;
+        let fleet = []; let fleetBullets = []; let fleetBeams = []; let lastFleetShootTime = 0; let lastFleetBeamTime = 0;
+        
+        let bossPhase = 1; let reverseCrescents = []; let reverseBeams = []; let lastCrescentTime = 0; let lastReverseBeamTime = 0;
+        let bossDialogue = ""; let dialogueTimer = 0;
+        let laserAngle = 0; 
+
+        let gravityState = { active: false, timer: 0, type: "" };
+        let wallSpikes = { active: false, side: "", timer: 0 }; let lastSpikeTime = 0;
+
+        let enemy = { x: 170, y: 40, width: 60, height: 40, speed: 2, direction: 1, hp: 300, maxHp: 300, ultTimer: 0 };
+        let currentTurn = "defense"; let turnTimer = 15; let attackEffectTimer = 0;
+        let lastSelectedDamage = 0;
+
+        let missileTimeout = null;
+        let beamTimeout = null;
+        let eyeOrbTimeout = null;
+        let fleetBeamTimeout = null;
+
+        function stopAllBgm() {
+            stage1_2_Bgm.pause(); stage1_2_Bgm.currentTime = 0;
+            stage3_4_Bgm.pause(); stage3_4_Bgm.currentTime = 0;
+            bossPhase1Bgm.pause(); bossPhase1Bgm.currentTime = 0;
+            bossPhase2Bgm.pause(); bossPhase2Bgm.currentTime = 0;
+        }
+
+        function startGame(stNum) {
+            currentStage = stNum; bossPhase = 1; isUltActive = false; isGameOver = false; hp = 100;
+            playerX = 180; playerY = 300; enemy.x = 170; enemy.y = 40;
+            missiles = []; beams = []; eyeOrbs = []; eyeParticles = []; waves = []; fleetBullets = []; fleetBeams = []; reverseCrescents = []; reverseBeams = []; 
+            gravityState.active = false; wallSpikes.active = false;
+            bossDialogue = ""; dialogueTimer = 0; laserAngle = 0;
+            
+            clearTimeout(missileTimeout);
+            clearTimeout(beamTimeout);
+            clearTimeout(eyeOrbTimeout);
+            clearTimeout(fleetBeamTimeout);
+
+            stopAllBgm(); 
+            if (stNum === 1 || stNum === 2) {
+                stage1_2_Bgm.play().catch(e => console.log("1-2 음악 시작"));
+            } else if (stNum === 3 || stNum === 4) {
+                stage3_4_Bgm.play().catch(e => console.log("3-4 음악 시작"));
+            } else if (stNum === 5) {
+                bossPhase1Bgm.play().catch(e => console.log("보스 1페이즈 음악 시작"));
+            }
+
+            turnIndicator.style.display = "block";
+            hpBoardContainer.style.display = "block";
+            currentTurn = "defense"; turnTimer = 15;
+
+            if (stNum === 1) { gameTitle.innerText = `[CH 1-1] 베이직`; enemy.hp = 300; enemy.maxHp = 300; }
+            else if (stNum === 2) { gameTitle.innerText = `[CH 1-2] The Eye`; enemy.hp = 300; enemy.maxHp = 300; }
+            else if (stNum === 3) { gameTitle.innerText = `[CH 1-3] 크로마틱`; enemy.hp = 500; enemy.maxHp = 500; }
+            else if (stNum === 4) {
+                gameTitle.innerText = `[CH 1-4] 외계인 함대`; enemy.hp = 800; enemy.maxHp = 800; fleet = [];
+                for (let i = 0; i < 4; i++) fleet.push({ x: 40 + (i * 90), y: 40, width: 50, height: 30, hp: 200, speed: Math.random() * 1.5 + 1, direction: Math.random() > 0.5 ? 1 : -1 });
+            }
+            else if (stNum === 5) { gameTitle.innerText = `[FINAL] 리버스`; enemy.hp = 500; enemy.maxHp = 500; }
+
+            enemyHpBoard.innerText = `${enemy.hp} / ${enemy.maxHp}`;
+            hpBoard.innerText = `${hp} / ${maxHp}`;
+            
+            if (!isGameRunning) {
+                isGameRunning = true;
+                startTurnTimer();
+                updateGame();
+            }
+            
+            triggerDefensePatterns();
+        }
+
+        function exitToShop() {
+            stopAllBgm();
+            location.href = 'index.html';
+        }
+
+        function triggerDefensePatterns() {
+            if (currentTurn !== "defense" || isGameOver) return;
+            if (currentStage === 1) { createMissile(); startBeamTimer(); }
+            else if (currentStage === 2 && !isUltActive) { startEyeOrbTimer(); }
+            else if (currentStage === 4) { startFleetBeamTimer(); }
+            else if (currentStage === 5) { lastCrescentTime = Date.now(); lastReverseBeamTime = Date.now(); }
+        }
+
+        function startTurnTimer() {
+            if (isGameOver || !isGameRunning) return;
+
+            if (currentTurn === "defense") {
+                turnTimer--;
+                turnIndicator.innerText = `현재 턴: 🛡️ 버티기 (남은 시간: ${turnTimer}초)`;
+                turnIndicator.style.backgroundColor = "#f59e0b";
+
+                if (turnTimer <= 0) {
+                    currentTurn = "attack";
+                    turnIndicator.innerText = `현재 턴: ⚔️ 내 공격 차례!!`;
+                    turnIndicator.style.backgroundColor = "#ef4444";
+                    
+                    let basicDamage = 100;
+                    if (equippedWeapon === "triple") basicDamage = 140;
+                    if (equippedWeapon === "yabawi") {
+                        let randomDmg = Math.floor(Math.random() * (300 - 50 + 1)) + 50;
+                        if (currentStage === 1 && enemy.hp === 300 && randomDmg >= 300) randomDmg = 280; 
+                        basicDamage = randomDmg;
+                        lastSelectedDamage = randomDmg;
+                    }
+                    
+                    if (equippedWeapon === "reverse_sword") {
+                        basicDamage = 220;
+                    }
+
+                    if (currentStage === 4) {
+                        let dmgLeft = basicDamage;
+                        for (let f of fleet) {
+                            if (f.hp > 0) {
+                                if (f.hp >= dmgLeft) { f.hp -= dmgLeft; dmgLeft = 0; } 
+                                else { dmgLeft -= f.hp; f.hp = 0; }
+                            }
+                        }
+                        enemy.hp = fleet.reduce((sum, f) => sum + f.hp, 0);
+                    } else {
+                        enemy.hp -= basicDamage;
+                    }
+
+                    if (currentStage === 5 && bossPhase === 1 && enemy.hp <= 0) {
+                        bossPhase = 2; 
+                        enemy.maxHp = 700; 
+                        enemy.hp = 700;
+                        bossDialogue = "이거로 나를 이긴줄 알았나? 기고만장하군...";
+                        dialogueTimer = 180; 
+
+                        bossPhase1Bgm.pause(); bossPhase1Bgm.currentTime = 0;
+                        bossPhase2Bgm.play().catch(e => console.log("보스 2페이즈 브금 시작"));
+                    }
+
+                    if (enemy.hp < 0) enemy.hp = 0;
+                    enemyHpBoard.innerText = `${enemy.hp} / ${enemy.maxHp}`;
+                    
+                    playLaserSound(); 
+                    attackEffectTimer = 30; 
+
+                    if (enemy.hp <= 0 && (currentStage !== 5 || bossPhase === 2)) {
+                        isGameOver = true;
+                        stopAllBgm(); 
+                        setTimeout(() => { 
+                            if (currentStage === 1) {
+                                localStorage.setItem("ach_clear_basic", "true");
+                            } else if (currentStage === 5) {
+                                // ⚔️ 리버스를 처치했을 때의 업적 키 이름을 상점과 일치하도록 설정
+                                localStorage.setItem("ach_clear_reverse", "true");
+                            }
+
+                            let reward = currentStage * 150; coins += reward;
+                            localStorage.setItem("bulletGame_coins", coins);
+                            alert(`🎉 스테이지 클리어! 보상 🪙 ${reward} 코인 획득!`);
+                            location.href = "index.html";
+                        }, 500);
+                        return;
+                    }
+
+                    setTimeout(() => {
+                        currentTurn = "defense"; turnTimer = 15;
+                        if (currentStage === 2 && enemy.hp <= 100 && enemy.hp > 0) isUltActive = true;
+                        triggerDefensePatterns();
+                    }, 500);
+                }
+            }
+            setTimeout(startTurnTimer, 1000);
+        }
+
+        let keys = {};
+        window.addEventListener("keydown", (e) => {
+            let key = e.key.toLowerCase(); if (keys[key]) return; keys[key] = true;
+            if (e.key === "ㅈ") keys["w"] = true; if (e.key === "ㅁ") keys["a"] = true;
+            if (e.key === "ㄴ") keys["s"] = true; if (e.key === "ㅇ") keys["d"] = true;
+            if (e.key === " ") { e.preventDefault(); spacePressedThisFrame = true; }
+            if ((key === "e" || e.key === "ㄷ") && isShieldReady && !isShieldActive && isGameRunning) {
+                isShieldActive = true; isShieldReady = false;
+                setTimeout(() => { isShieldActive = false; }, 5000);
+                setTimeout(() => { isShieldReady = true; }, 15000);
+            }
+        });
+        window.addEventListener("keyup", (e) => {
+            let key = e.key.toLowerCase(); keys[key] = false;
+            if (e.key === "ㅈ") keys["w"] = false; if (e.key === "ㅁ") keys["a"] = false;
+            if (e.key === "ㄴ") keys["s"] = false; if (e.key === "ㅇ") keys["d"] = false;
+        });
+
+        function playerHit(damage) {
+            if (!isShieldActive && !isGameOver) {
+                playHitSound();
+                hp -= damage; lastHitTime = Date.now(); isHitBlinking = true;
+                setTimeout(() => { isHitBlinking = false; }, 200);
+                if (hp <= 0) {
+                    hp = 0; hpBoard.innerText = "❌ 사망"; isGameOver = true;
+                    stopAllBgm(); 
+                    setTimeout(() => { alert("게임 오버! 메인으로 이동합니다."); location.href = "index.html"; }, 500);
+                }
+                hpBoard.innerText = Math.round(hp) + " / " + maxHp;
+            }
+        }
+        function checkAutoHeal() {
+            let cur = Date.now();
+            if (cur - lastHitTime >= healDelay && hp < maxHp && cur - lastHealTime >= healInterval) {
+                hp += healAmount; if (hp > maxHp) hp = maxHp; hpBoard.innerText = Math.round(hp) + " / " + maxHp; lastHealTime = cur;
+            }
+        }
+        function checkSectorCollision(px, py, cx, cy, radius, startAngle, endAngle) {
+            let dx = px - cx; let dy = py - cy; let dist = Math.sqrt(dx*dx + dy*dy); if (dist > radius) return false;
+            let ang = Math.atan2(dy, dx); if (ang < 0) ang += Math.PI * 2; return ang >= startAngle && ang <= endAngle;
+        }
+        function checkLineCollision(px, py, cx, cy, angle, maxDist, thickness) {
+            let dx = px - cx; let dy = py - cy; let dist = Math.sqrt(dx*dx + dy*dy); if (dist > maxDist) return false;
+            let lineAngle = Math.atan2(dy, dx) - angle; let crossDist = Math.abs(dist * Math.sin(lineAngle)); return crossDist < thickness / 2;
+        }
+
+        function createMissile() { if (!isGameOver && isGameRunning && currentStage === 1 && currentTurn === "defense") { missiles.push({ x: Math.floor(Math.random()*(canvas.width-15)), y: 0, size: 12 }); missileTimeout = setTimeout(createMissile, 400); } }
+        function startBeamTimer() { if (!isGameOver && isGameRunning && currentStage === 1 && currentTurn === "defense") { beams.push({ x: Math.floor(Math.random()*(canvas.width-40)), width: 40, state: "warning", timer: 0 }); beamTimeout = setTimeout(startBeamTimer, 3000); } }
+        function startEyeOrbTimer() { if (!isGameOver && isGameRunning && currentStage === 2 && currentTurn === "defense" && !isUltActive) { let sx = enemy.x+30, sy = enemy.y+20; eyeOrbs.push({ x: sx, y: sy, vx: -(Math.random()*2+1), vy: Math.random()*2+2, radius: 12 }); eyeOrbs.push({ x: sx, y: sy, vx: Math.random()*2+1, vy: Math.random()*2+2, radius: 12 }); eyeOrbTimeout = setTimeout(startEyeOrbTimer, 3000); } }
+        function startFleetBeamTimer() { if (!isGameOver && isGameRunning && currentStage === 4 && currentTurn === "defense") { let liveFleets = fleet.filter(f => f.hp > 0); if (liveFleets.length > 0) { let randomShip = liveFleets[Math.floor(Math.random() * liveFleets.length)]; fleetBeams.push({ x: randomShip.x + (randomShip.width / 2) - 15, width: 30, state: "warning", timer: 0 }); } fleetBeamTimeout = setTimeout(startFleetBeamTimer, 2500); } }
+        
+        function explodeOrb(x, y) { playSplitSound(); for (let i = 0; i < 8; i++) { let angle = (i * 45) * Math.PI / 180; eyeParticles.push({ x: x, y: y, vx: Math.cos(angle)*3, vy: Math.sin(angle)*3, radius: 4 }); } }
+        function drawGlowRect(x, y, w, h, color) { ctx.save(); ctx.shadowBlur = 15; ctx.shadowColor = color; ctx.fillStyle = color; ctx.fillRect(x, y, w, h); ctx.restore(); }
+        function drawGlowCircle(x, y, r, color) { ctx.save(); ctx.shadowBlur = 15; ctx.shadowColor = color; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.fill(); ctx.restore(); }
+
+        function updateGame() {
+            if (isGameOver || !isGameRunning) return;
+            checkAutoHeal();
+
+            if (gravityState.active) {
+                gravityState.timer++;
+                if (gravityState.type === "LEFT") playerX = 0; if (gravityState.type === "RIGHT") playerX = canvas.width - playerSize;
+                if (gravityState.type === "UP") playerY = 0; if (gravityState.type === "DOWN") playerY = canvas.height - playerSize;
+                if (gravityState.timer > 12) gravityState.active = false; 
+            } else {
+                if (keys["w"] && playerY > 0) playerY -= playerSpeed; if (keys["s"] && playerY < canvas.height - playerSize) playerY += playerSpeed;
+                if (keys["a"] && playerX > 0) playerX -= playerSpeed; if (keys["d"] && playerX < canvas.width - playerSize) playerX += playerSpeed;
+            }
+
+            ctx.lineWidth = 1; ctx.shadowBlur = 0; ctx.shadowColor = "transparent";
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (currentStage === 5 && gravityState.active) { ctx.fillStyle = "rgba(147, 51, 234, 0.5)"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+
+            ctx.save(); let ecX = enemy.x + 30; let ecY = enemy.y + 20;
+
+            if (currentStage === 1) {
+                enemy.x += enemy.speed * enemy.direction; if (enemy.x <= 0 || enemy.x + enemy.width >= canvas.width) enemy.direction *= -1;
+                ctx.shadowBlur = 15; ctx.shadowColor = "#a855f7"; ctx.fillStyle = "#a855f7"; ctx.beginPath(); ctx.moveTo(enemy.x + 30, enemy.y); ctx.lineTo(enemy.x + 60, enemy.y + 20); ctx.lineTo(enemy.x + 30, enemy.y + 40); ctx.lineTo(enemy.x, enemy.y + 20); ctx.closePath(); ctx.fill();
+                ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(enemy.x + 30, enemy.y + 20, 6, 0, Math.PI*2); ctx.fill();
+            } 
+            else if (currentStage === 2) {
+                let pcX = playerX + 10, pcY = playerY + 10; let ang = Math.atan2(pcY - ecY, pcX - ecX); let rot = (Date.now() * 0.001);
+                ctx.save(); ctx.translate(ecX, ecY); ctx.rotate(rot); ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.strokeRect(-28, -28, 56, 56); ctx.restore();
+                ctx.shadowBlur = 15; ctx.shadowColor = "#38bdf8"; ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(ecX, ecY, 35, 22, 0, 0, Math.PI*2); ctx.stroke();
+                ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(ecX, ecY, 16, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(ecX + Math.cos(ang)*6, ecY + Math.sin(ang)*6, 9, 0, Math.PI*2); ctx.fill();
+            } 
+            else if (currentStage === 3) {
+                let rot = (Date.now() * 0.002); ctx.shadowBlur = 20; ctx.shadowColor = "#ec4899";
+                ctx.save(); ctx.translate(ecX, ecY); ctx.rotate(rot); ctx.strokeStyle = "#ec4899"; ctx.lineWidth = 4; ctx.strokeRect(-20, -20, 40, 40); ctx.restore();
+                ctx.save(); ctx.translate(ecX, ecY); ctx.rotate(-rot * 1.5); ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.strokeRect(-26, -26, 52, 52); ctx.restore();
+                ctx.save(); ctx.translate(ecX, ecY); ctx.rotate(rot * 0.5); ctx.strokeStyle = "#eab308"; ctx.lineWidth = 1.5; ctx.strokeRect(-12, -12, 24, 24); ctx.restore();
+            } 
+            else if (currentStage === 4) {
+                for (let f of fleet) {
+                    if (f.hp <= 0) continue; f.x += f.speed * f.direction; if (f.x <= 0 || f.x + f.width >= canvas.width) f.direction *= -1;
+                    ctx.fillStyle = "#334155"; ctx.fillRect(f.x, f.y, f.width, f.height);
+                    ctx.shadowBlur = 10; ctx.shadowColor = "#f43f5e"; ctx.fillStyle = "#f43f5e"; ctx.fillRect(f.x + 10, f.y + f.height - 5, f.width - 20, 5);
+                }
+            } 
+            else if (currentStage === 5) {
+                let rot = (Date.now() * 0.004); ctx.shadowBlur = 25; ctx.shadowColor = (bossPhase === 1) ? "#3b82f6" : "#ef4444";
+                ctx.save(); ctx.translate(ecX, ecY); ctx.rotate(rot); ctx.strokeStyle = (bossPhase === 1) ? "#00ff66" : "#ff0022"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI*2); ctx.stroke();
+                ctx.fillStyle = "#ffffff"; ctx.fillRect(-4, -36, 8, 8); ctx.fillRect(-4, 28, 8, 8); ctx.restore();
+                ctx.fillStyle = (bossPhase === 1) ? "#0f172a" : "#450a0a"; ctx.beginPath(); ctx.arc(ecX, ecY, 22, 0, Math.PI*2); ctx.fill();
+            }
+            ctx.restore();
+
+            if (currentTurn === "attack" && attackEffectTimer > 0) {
+                attackEffectTimer--;
+                let tx = (currentStage === 4) ? canvas.width/2 : enemy.x + 30; let ty = enemy.y + 20; let px = playerX + 10;
+                ctx.save();
+                if (equippedWeapon === "basic") {
+                    ctx.shadowBlur = 20; ctx.shadowColor = "#eab308"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 6;
+                    ctx.beginPath(); ctx.moveTo(px, playerY); ctx.lineTo(tx, ty); ctx.stroke();
+                } 
+                else if (equippedWeapon === "triple") {
+                    ctx.shadowBlur = 20; ctx.shadowColor = "#22c55e"; ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 4;
+                    ctx.beginPath(); ctx.moveTo(px, playerY); ctx.lineTo(tx, ty); ctx.moveTo(px, playerY); ctx.lineTo(tx - 60, ty); ctx.moveTo(px, playerY); ctx.lineTo(tx + 60, ty); ctx.stroke();
+                } 
+                else if (equippedWeapon === "yabawi") {
+                    ctx.shadowBlur = 25;
+                    if (lastSelectedDamage >= 250) { ctx.shadowColor = "#f43f5e"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 18; } 
+                    else if (lastSelectedDamage >= 120) { ctx.shadowColor = "#eab308"; ctx.strokeStyle = "#eab308"; ctx.lineWidth = 8; } 
+                    else { ctx.shadowColor = "#94a3b8"; ctx.strokeStyle = "#475569"; ctx.lineWidth = 2; }
+                    ctx.beginPath(); ctx.moveTo(px, playerY); ctx.lineTo(tx, ty); ctx.stroke();
+                    ctx.fillStyle = "#ffffff"; ctx.font = "bold 16px Arial"; ctx.fillText(`🎲 컷! ${lastSelectedDamage} DMG`, canvas.width - 130, 30);
+                }
+                else if (equippedWeapon === "reverse_sword") {
+                    ctx.shadowBlur = 30; 
+                    ctx.shadowColor = "#00ff66"; 
+                    ctx.strokeStyle = "#ffffff"; 
+                    ctx.lineWidth = 14; 
+                    ctx.beginPath(); 
+                    ctx.moveTo(px, playerY); 
+                    ctx.lineTo(tx, ty); 
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+
+            if (currentTurn === "defense") {
+                if (currentStage === 1) {
+                    for (let i = 0; i < beams.length; i++) {
+                        let b = beams[i]; b.timer++;
+                        if (b.state === "warning") {
+                            if (Math.floor(b.timer / 5) % 2 === 0) { ctx.fillStyle = "rgba(244, 63, 94, 0.2)"; ctx.fillRect(b.x, 0, b.width, canvas.height); }
+                            if (b.timer > 50) { b.state = "shoot"; b.timer = 0; playEnemyLaserSound(); }
+                        } else if (b.state === "shoot") {
+                            drawGlowRect(b.x, 0, b.width, canvas.height, "rgba(6, 182, 212, 0.8)");
+                            if (playerX < b.x + b.width && playerX + playerSize > b.x && (b.timer===1||b.timer===12)) playerHit(30);
+                            if (b.timer > 25) { beams.splice(i,1); i--; }
+                        }
+                    }
+                    for (let i = 0; i < missiles.length; i++) {
+                        let m = missiles[i]; m.y += missileSpeed; drawGlowCircle(m.x+6, m.y+6, 6, "#38bdf8");
+                        if (playerX < m.x+12 && playerX+playerSize > m.x && playerY < m.y+12 && playerY+playerSize > m.y) { missiles.splice(i,1); i--; playerHit(10); }
+                    }
+                    missiles = missiles.filter(m => m.y < canvas.height);
+                }
+                
+                if (currentStage === 2) {
+                    if (isUltActive) {
+                        let cx = enemy.x + 30, cy = enemy.y + 20, rad = 350, sA = 35*Math.PI/180, eA = 145*Math.PI/180; enemy.ultTimer++;
+                        if (enemy.ultTimer === 1) playUltSound(); 
+                        if (enemy.ultTimer <= 50) { if (Math.floor(enemy.ultTimer/5)%2===0) { ctx.fillStyle = "rgba(239,68,68,0.15)"; ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,rad,sA,eA); ctx.closePath(); ctx.fill(); } }
+                        else { ctx.fillStyle = `hsla(${(enemy.ultTimer*4)%360}, 90%, 60%, 0.4)`; ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,rad,sA,eA); ctx.closePath(); ctx.fill(); if (checkSectorCollision(playerX+10, playerY+10, cx, cy, rad, sA, eA)) playerHit(1.2); }
+                    } else {
+                        for (let i=0; i<eyeOrbs.length; i++) { let o=eyeOrbs[i]; o.x+=o.vx; o.y+=o.vy; drawGlowCircle(o.x, o.y, o.radius, "#ec4899"); if (Math.sqrt(Math.pow((playerX+10)-o.x,2)+Math.pow((playerY+10)-o.y,2)) < o.radius+10) { playerHit(15); eyeOrbs.splice(i,1); i--; continue; } if (o.x<=0||o.x>=canvas.width||o.y>=canvas.height) { explodeOrb(o.x, o.y); eyeOrbs.splice(i,1); i--; } }
+                        for (let i=0; i<eyeParticles.length; i++) { let p=eyeParticles[i]; p.x+=p.vx; p.y+=p.vy; ctx.fillStyle="#f43f5e"; ctx.beginPath(); ctx.arc(p.x,p.y,p.radius,0,Math.PI*2); ctx.fill(); if (Math.sqrt(Math.pow((playerX+10)-p.x,2)+Math.pow((playerY+10)-p.y,2)) < p.radius+10) { playerHit(6); eyeParticles.splice(i,1); i--; } }
+                    }
+                }
+
+                if (currentStage === 3) {
+                    let cur = Date.now(); if (cur - lastWaveTime > 1200) { waves.push({ cx: enemy.x+30, cy: enemy.y+20, r: 10, speed: 2, isDedged: false }); lastWaveTime = cur; }
+                    for (let i=0; i<waves.length; i++) { let w = waves[i]; w.r += w.speed; ctx.save(); ctx.strokeStyle = "rgba(168, 85, 247, 0.8)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(w.cx, w.cy, w.r, 0, Math.PI*2); ctx.stroke(); ctx.restore(); if (w.r >= Math.sqrt(Math.pow((playerX+10)-w.cx,2)+Math.pow((playerY+10)-w.cy,2))-30 && w.r <= Math.sqrt(Math.pow((playerX+10)-w.cx,2)+Math.pow((playerY+10)-w.cy,2))+30) { if (spacePressedThisFrame) w.isDedged = true; if (!w.isDedged) playerHit(3); } if (w.r > canvas.width*1.5) { waves.splice(i,1); i--; } }
+                }
+
+                if (currentStage === 4) {
+                    let cur = Date.now();
+                    if (cur - lastFleetShootTime > 500) { for (let f of fleet) { if (f.hp > 0) fleetBullets.push({ x: f.x + 25, y: f.y + 30, size: 5, speed: 5 }); } lastFleetShootTime = cur; }
+                    for (let i=0; i<fleetBullets.length; i++) { let b=fleetBullets[i]; b.y+=b.speed; drawGlowCircle(b.x, b.y, b.size, "#f43f5e"); if (b.x>playerX && b.x<playerX+playerSize && b.y>playerY && b.y<playerY+playerSize) { playerHit(8); fleetBullets.splice(i,1); i--; } }
+                    fleetBullets = fleetBullets.filter(b => b.y < canvas.height);
+
+                    for (let i = 0; i < fleetBeams.length; i++) {
+                        let b = fleetBeams[i]; b.timer++;
+                        if (b.state === "warning") {
+                            if (Math.floor(b.timer / 4) % 2 === 0) { ctx.fillStyle = "rgba(239, 68, 68, 0.15)"; ctx.fillRect(b.x, 0, b.width, canvas.height); }
+                            if (b.timer > 40) { b.state = "shoot"; b.timer = 0; playEnemyLaserSound(); }
+                        } else if (b.state === "shoot") {
+                            drawGlowRect(b.x, 0, b.width, canvas.height, "rgba(239, 68, 68, 0.75)");
+                            if (playerX < b.x + b.width && playerX + playerSize > b.x && (b.timer === 1 || b.timer === 10)) playerHit(25);
+                            if (b.timer > 18) { fleetBeams.splice(i, 1); i--; }
+                        }
+                    }
+                }
+
+                if (currentStage === 5) {
+                    let cur = Date.now();
+                    
+                    if (cur - lastCrescentTime > 1000) { playCrescentSound(); reverseCrescents.push({ x: enemy.x+30, y: enemy.y+20, angle: Math.atan2((playerY+10)-(enemy.y+20), (playerX+10)-(enemy.x+30)), speed: 4.5, radius: (bossPhase===1?20:40) }); lastCrescentTime = cur; }
+                    for (let i=0; i<reverseCrescents.length; i++) { let c=reverseCrescents[i]; c.x += Math.cos(c.angle)*c.speed; c.y += Math.sin(c.angle)*c.speed; ctx.save(); ctx.strokeStyle=(bossPhase===1?"#00ff66":"#ff0022"); ctx.lineWidth=4; ctx.beginPath(); ctx.arc(c.x, c.y, c.radius, c.angle-Math.PI/3, c.angle+Math.PI/3); ctx.stroke(); ctx.restore(); if (Math.sqrt(Math.pow((playerX+10)-c.x,2)+Math.pow((playerY+10)-c.y,2)) < c.radius+8) { playerHit(bossPhase===1?12:18); reverseCrescents.splice(i,1); i--; } }
+
+                    if (!gravityState.active && cur - lastHitTime > 1000 && Math.random() < 0.01) {
+                        playGravitySound();
+                        let types = ["LEFT", "RIGHT", "UP", "DOWN"];
+                        let chosenType = types[Math.floor(Math.random() * types.length)];
+                        gravityState = { active: true, timer: 0, type: chosenType };
+                    }
+
+                    if (bossPhase === 1) {
+                        if (cur - lastReverseBeamTime > 3800) {
+                            reverseBeams.push({ x: Math.floor(Math.random()*(canvas.width - 50)), width: 50, state: "warning", timer: 0 });
+                            lastReverseBeamTime = cur;
+                        }
+                        for (let i = 0; i < reverseBeams.length; i++) {
+                            let b = reverseBeams[i]; b.timer++;
+                            if (b.state === "warning") {
+                                if (Math.floor(b.timer/5)%2===0) { ctx.fillStyle = "rgba(0, 255, 100, 0.15)"; ctx.fillRect(b.x, 0, b.width, canvas.height); }
+                                if (b.timer > 45) { b.state = "shoot"; b.timer = 0; playEnemyLaserSound(); }
+                            } else if (b.state === "shoot") {
+                                drawGlowRect(b.x, 0, b.width, canvas.height, "rgba(0, 255, 100, 0.7)");
+                                if (playerX < b.x + b.width && playerX + playerSize > b.x && b.timer === 1) playerHit(35); 
+                                if (b.timer > 20) { reverseBeams.splice(i,1); i--; }
+                            }
+                        }
+                    }
+
+                    if (bossPhase === 2) {
+                        laserAngle += 0.015; if (Math.random() < 0.3) playCrossLaserSound();
+                        let cx = enemy.x + 30; let cy = enemy.y + 20;
+
+                        ctx.save(); ctx.lineWidth = 6; ctx.strokeStyle = "rgba(255, 0, 34, 0.85)"; ctx.shadowBlur = 15; ctx.shadowColor = "#ff0022";
+                        ctx.beginPath(); ctx.moveTo(cx - Math.cos(laserAngle)*400, cy - Math.sin(laserAngle)*400); ctx.lineTo(cx + Math.cos(laserAngle)*400, cy + Math.sin(laserAngle)*400); ctx.stroke();
+                        let crossAngle = laserAngle + Math.PI / 2;
+                        ctx.beginPath(); ctx.moveTo(cx - Math.cos(crossAngle)*400, cy - Math.sin(crossAngle)*400); ctx.lineTo(cx + Math.cos(crossAngle)*400, cy + Math.sin(crossAngle)*400); ctx.stroke(); ctx.restore();
+
+                        let px = playerX + 10; let py = playerY + 10;
+                        if (checkLineCollision(px, py, cx, cy, laserAngle, 400, 12) || checkLineCollision(px, py, cx, cy, crossAngle, 400, 12)) { playerHit(1.5); }
+
+                        if (!wallSpikes.active && cur - lastSpikeTime > 5000) { wallSpikes = { active: true, side: Math.random() > 0.5 ? "left" : "right", timer: 0 }; lastSpikeTime = cur; }
+                        if (wallSpikes.active) {
+                            wallSpikes.timer++; ctx.fillStyle = "rgba(255, 0, 34, 0.3)";
+                            if (wallSpikes.side === "left") { 
+                                ctx.fillRect(0, 0, 60, canvas.height); if (wallSpikes.timer === 41) playSpikeSound();
+                                if (wallSpikes.timer > 40) { drawGlowRect(0, 0, 60, canvas.height, "#ff0022"); if (playerX < 60) playerHit(2); } 
+                            } else { 
+                                ctx.fillRect(canvas.width-60, 0, 60, canvas.height); if (wallSpikes.timer === 41) playSpikeSound();
+                                if (wallSpikes.timer > 40) { drawGlowRect(canvas.width-60, 0, 60, canvas.height, "#ff0022"); if (playerX + playerSize > canvas.width-60) playerHit(2); } 
+                            }
+                            if (wallSpikes.timer > 80) wallSpikes.active = false;
+                        }
+                    }
+                }
+            }
+
+            spacePressedThisFrame = false;
+            ctx.save(); if (isHitBlinking) { ctx.fillStyle = "#ffffff"; ctx.fillRect(playerX, playerY, playerSize, playerSize); } else { drawGlowRect(playerX, playerY, playerSize, playerSize, "#38bdf8"); } ctx.restore();
+            if (isShieldActive) { ctx.save(); ctx.beginPath(); ctx.arc(playerX+10, playerY+10, 22, 0, Math.PI*2); ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 3; ctx.stroke(); ctx.restore(); }
+
+            if (dialogueTimer > 0) {
+                dialogueTimer--; ctx.save(); ctx.fillStyle = "rgba(0, 0, 0, 0.8)"; ctx.fillRect(10, 160, canvas.width - 20, 60); ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 2; ctx.strokeRect(10, 160, canvas.width - 20, 60);
+                ctx.fillStyle = "#ffffff"; ctx.font = "bold 15px Arial"; ctx.textAlign = "center"; ctx.fillText(bossDialogue, canvas.width / 2, 195); ctx.restore();
+            }
+            requestAnimationFrame(updateGame);
+        }
+
+        function playClickSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sine'; osc.frequency.setValueAtTime(600, audioCtx.currentTime); gain.gain.setValueAtTime(0.1, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.05); osc.start(); osc.stop(audioCtx.currentTime + 0.05); }
+        function playHitSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'triangle'; osc.frequency.setValueAtTime(120, audioCtx.currentTime); osc.frequency.linearRampToValueAtTime(40, audioCtx.currentTime + 0.12); gain.gain.setValueAtTime(0.4, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.12); osc.start(); osc.stop(audioCtx.currentTime + 0.12); }
+        function playLaserSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(900, audioCtx.currentTime); osc.frequency.exponentialRampToValueAtTime(150, audioCtx.currentTime + 0.15); gain.gain.setValueAtTime(0.15, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15); osc.start(); osc.stop(audioCtx.currentTime + 0.15); }
+        function playSplitSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'square'; osc.frequency.setValueAtTime(1200, audioCtx.currentTime); osc.frequency.linearRampToValueAtTime(600, audioCtx.currentTime + 0.08); gain.gain.setValueAtTime(0.1, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.08); osc.start(); osc.stop(audioCtx.currentTime + 0.08); }
+        function playEnemyLaserSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(400, audioCtx.currentTime); osc.frequency.linearRampToValueAtTime(200, audioCtx.currentTime + 0.3); gain.gain.setValueAtTime(0.15, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.3); osc.start(); osc.stop(audioCtx.currentTime + 0.3); }
+        function playUltSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sine'; osc.frequency.setValueAtTime(200, audioCtx.currentTime); osc.frequency.linearRampToValueAtTime(600, audioCtx.currentTime + 0.8); gain.gain.setValueAtTime(0.2, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.8); osc.start(); osc.stop(audioCtx.currentTime + 0.8); }
+        function playCrescentSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'triangle'; osc.frequency.setValueAtTime(800, audioCtx.currentTime); osc.frequency.exponentialRampToValueAtTime(300, audioCtx.currentTime + 0.1); gain.gain.setValueAtTime(0.15, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1); osc.start(); osc.stop(audioCtx.currentTime + 0.1); }
+        function playGravitySound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(300, audioCtx.currentTime); osc.frequency.linearRampToValueAtTime(60, audioCtx.currentTime + 0.2); gain.gain.setValueAtTime(0.3, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.2); osc.start(); osc.stop(audioCtx.currentTime + 0.2); }
+        function playSpikeSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'square'; osc.frequency.setValueAtTime(150, audioCtx.currentTime); osc.frequency.linearRampToValueAtTime(300, audioCtx.currentTime + 0.15); gain.gain.setValueAtTime(0.15, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15); osc.start(); osc.stop(audioCtx.currentTime + 0.15); }
+        function playCrossLaserSound() { const audioCtx = new (window.AudioContext || window.webkitAudioContext)(); const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sine'; osc.frequency.setValueAtTime(250, audioCtx.currentTime); gain.gain.setValueAtTime(0.05, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.05); osc.start(); osc.stop(audioCtx.currentTime + 0.05); }
+    </script>
+</body>
+</html>
